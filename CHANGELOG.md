@@ -5,6 +5,20 @@ All notable changes to Domain Monitor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-30
+
+### Added
+- **Registrar accounts** - **Integrations** can now connect Spaceship (API key with `domains:read`) and Hostinger (API token), and a Cloudflare account reads Cloudflare Registrar domains when its **Account ID** is filled in. Each sync reads the account's domains: the ones you already monitor are linked by name and take their expiry date and auto-renew from the registrar, which wins over WHOIS and hand-entered dates (WHOIS still runs for status and nameservers). Other domains in the account are never added on their own: they wait in a list under the account to add (with a notification group) or dismiss, and an in-app notification says when new ones turn up. Accounts are read at the start of the daily domain check and with **Sync now**; no new cron job. When an account is paused, or can't be read for 3 days, its domains use WHOIS dates until it syncs again. Read only: nothing is ever changed at the registrar
+- **Registrar details on the domain page** - The overview shows the registrar account, auto-renew, transfer lock and privacy, and the expiry date has a **Registrar** mark. The edit page keeps a registrar date (the manual date field is read only for those domains)
+- **API** - Domains have `auto_renew`, and `expiration_source` can be `registrar`
+
+### Changed
+- A renewal the registrar shows (expiry date moved later) sends the **Domain Renewed** alert, the same as one seen by WHOIS
+
+### Security
+- Updated Guzzle (8.9.1), PHPMailer (7.5.3), Twig (3.32.1) and phpdotenv (5.8.1), which had 30 published security advisories between them. Installs made with git need `composer install --no-dev` after updating
+- Updated DOMPurify (3.5.2), which cleans the release notes shown under **Settings**
+
 ## [1.10.0] - 2026-11-02
 
 ### Added
