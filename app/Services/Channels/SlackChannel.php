@@ -12,7 +12,7 @@ class SlackChannel implements NotificationChannelInterface
 
     public function __construct()
     {
-        $this->client = new Client(['timeout' => 10]);
+        $this->client = WebhookUrlGuard::client(['timeout' => 10]);
         $this->logger = new Logger('slack_channel');
     }
 

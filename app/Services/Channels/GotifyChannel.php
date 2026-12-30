@@ -17,7 +17,7 @@ class GotifyChannel implements NotificationChannelInterface
 
     public function __construct()
     {
-        $this->client = new Client(['timeout' => 10, 'http_errors' => false]);
+        $this->client = WebhookUrlGuard::client(['timeout' => 10, 'http_errors' => false]);
         $this->logger = new Logger('gotify_channel');
     }
 

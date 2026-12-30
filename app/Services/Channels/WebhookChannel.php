@@ -17,7 +17,7 @@ class WebhookChannel implements NotificationChannelInterface
 
     public function __construct()
     {
-        $this->httpClient = new Client(['timeout' => 10]);
+        $this->httpClient = WebhookUrlGuard::client(['timeout' => 10]);
         $this->logger = new Logger('webhook_channel');
     }
 

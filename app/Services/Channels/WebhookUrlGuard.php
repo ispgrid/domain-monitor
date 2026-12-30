@@ -2,6 +2,14 @@
 
 namespace App\Services\Channels;
 
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\CurlVersion;
+use GuzzleHttp\Handler\StreamHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
+use Psr\Http\Message\RequestInterface;
+
 /**
  * Keeps webhook-style channels (webhook, Discord, Slack, Mattermost) from reaching the
  * server itself or the local network: loopback, private, link-local (cloud metadata)
@@ -22,6 +30,31 @@ class WebhookUrlGuard
     public static function check(string $url): ?string
     {
         return self::inspect($url)['error'];
+    }
+
+    /**
+     * The client to send with, together with requestOptions(). Without a usable cURL Guzzle would look
+     * the host up again, so requests are checked and sent to the checked addresses here instead.
+     */
+    public static function client(array $config): Client
+    {
+        if (!CurlVersion::supportsCurlHandler()) {
+            $config['handler'] = HandlerStack::create(self::handlerWithoutCurl());
+        }
+        return new Client($config);
+    }
+
+    private static function handlerWithoutCurl(): callable
+    {
+        return static function (RequestInterface $request, array $options): PromiseInterface {
+            $target = self::inspect((string)$request->getUri());
+            if ($target['error'] !== null) {
+                return Create::rejectionFor(new \InvalidArgumentException($target['error']));
+            }
+            // No addresses: private ones are allowed, so there is nothing to hold on to
+            $handler = $target['ips'] ? new PinnedStreamHandler($target['ips']) : new StreamHandler();
+            return $handler($request, $options);
+        };
     }
 
     /**
