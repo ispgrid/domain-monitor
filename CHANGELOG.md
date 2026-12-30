@@ -5,6 +5,25 @@ All notable changes to Domain Monitor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Wrong lookup results** - Registered `.be` domains were shown as available, and `.de`, `.jp`, `.co.jp`, `.hu`, `.ch` and `.li` domains as an error. `.gr`, `.ph`, `.vn` and other endings without a WHOIS server showed the details of the ending itself (its nameservers and dates) instead of the domain's. For these, and for registries that refuse to answer, nameservers now come from DNS. `.jp` domains also get their expiry date. The corrected statuses don't send "registered" or "nameservers changed" alerts
+- **Unregistered domains shown as an error** - More ways in which registries say "not registered" over WHOIS are understood (`.uk`, `.fr`, `.se`, `.cz`, `.pl`, `.at`, `.com.br` and others)
+- **Indonesian endings** - Domains under `.my.id`, `.ai.id`, `.desa.id`, `.kop.id` and `.ponpes.id` can be added
+- **Transferring a notification group** - The group's domains stayed with the old owner, and domains of an unrelated group could be given to the wrong user. If you transferred groups between users before, check the owners of your domains
+- **Two-factor time limits** - Email codes and the limit on wrong codes were off by hours when the app and the database use different time zones. Successful sign-ins no longer count towards the limit
+- **Switching from Hosteroid 1.2.0** - The sign-in limit, API tokens and the expiry switch of groups work after the switch, also if you already switched. The guide in the README covers 1.2.0
+
+### Security
+- **Provider data after a transfer** - In isolated mode, a domain transferred to another user no longer shows what the previous owner's Cloudflare or registrar account read. Links left by earlier transfers are removed
+- **Sessions after a password change** - A new password, a reset or disabling an account also ends sessions on servers that keep them in files
+- **Two-factor codes** - A code from an authenticator app works once, and backup codes are compared exactly
+- **Isolated mode** - The names of other users' tags are no longer shown, and an import can't use another user's notification group
+- **CSV exports** - Values that a spreadsheet would run as a formula are exported as text. Importing the file gives the original values back
+- **Error pages and logs** - Errors before `.env` is read never show the debug page or a value from the file. Saved error traces leave out the values functions were called with, which could be passwords. Without `APP_ENV` in `.env` errors show the short page
+- **Emails** - Names in verification, password reset and two-factor emails are always shown as plain text
+
 ## [1.11.0] - 2026-12-30
 
 ### Added

@@ -258,9 +258,16 @@ Put the container behind a reverse proxy (Caddy, nginx, Traefik) for HTTPS; pass
 
 ## 🔁 Switching from Hosteroid/domain-monitor
 
-If you run the original [Hosteroid/domain-monitor](https://github.com/Hosteroid/domain-monitor) (1.1.x), its built-in updater only checks Hosteroid's repository, so **Settings → Updates will never offer this fork's releases**. Switch once by hand with the steps below. After that, updates come from this fork through **Settings → Updates**.
+If you run the original [Hosteroid/domain-monitor](https://github.com/Hosteroid/domain-monitor) (1.1.x or 1.2.0), its built-in updater only checks Hosteroid's repository, so **Settings → Updates will never offer this fork's releases**. Switch once by hand with the steps below. After that, updates come from this fork through **Settings → Updates**.
 
 Your database, settings, domains, users, 2FA and uploaded avatars are kept. Only the program files are replaced, then the database is brought up to date.
+
+**Coming from Hosteroid 1.2.0?** Both projects have a version 1.2.0 and they are not the same, so go by where you installed from. A few things work differently here:
+
+- **API tokens** have to be made again under **Profile**: tokens made there are not accepted, and the API here is read only.
+- **Billing payments, price lists, zone file export and lookup notes** don't exist here. The payments stay in your database but are not shown, so export them to CSV first if you need them.
+- **Watchlist groups** become a choice per domain: their domains are set to **Watching to acquire it**.
+- `WEBHOOK_ALLOW_PRIVATE` in `.env` is not read. If your webhooks go to a private address, turn that on in **Settings** after the switch.
 
 **Before you start**
 
@@ -290,13 +297,14 @@ Most installs were made with `git clone`. If yours was, and you haven't changed 
    cd domain-monitor
    git rev-parse --short HEAD
    git remote set-url origin https://github.com/ispgrid/domain-monitor.git
-   git pull --ff-only origin main
+   git fetch origin
+   git checkout -B main origin/main
    composer install --no-dev
    ```
-   Note the commit printed by `git rev-parse`; you need it to undo the switch. The pull replaces your local `composer.lock` with the one from this fork.
+   Note the commit printed by `git rev-parse`; you need it to undo the switch. A plain `git pull` is refused here because the two projects have gone separate ways; after the switch `git pull` works again. Your `.env` and uploads are not touched.
 3. [Finish in the browser](#finish-in-the-browser).
 
-If `git pull` refuses because of local changes, use the steps for your platform below instead.
+If `git checkout` refuses because of local changes, use the steps for your platform below instead.
 
 ### Linux server (SSH)
 
