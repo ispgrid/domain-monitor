@@ -691,7 +691,7 @@ class NotificationService
             $message = "{$appName} upgraded from v{$fromVersion} to v{$toVersion} ({$migrationLabel})";
         }
         if ($composerManualRequired) {
-            $message .= ". Dependencies changed but Composer could not run here (see logs/updater_*.log). Run \"composer install --no-dev\" manually via SSH or Terminal.";
+            $message .= ". Some PHP libraries are older than this version needs. Run \"composer install --no-dev\" manually via SSH or Terminal.";
         }
         $notificationModel = new \App\Models\Notification();
         $notificationModel->createNotification(

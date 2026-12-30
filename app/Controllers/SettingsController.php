@@ -188,6 +188,7 @@ class SettingsController extends Controller
             'cachedUpdateAvailable' => $cachedUpdateAvailable,
             'cachedUpdateData' => $cachedUpdateData,
             'rollbackAvailable' => $rollbackAvailable,
+            'outdatedLibraries' => \App\Services\UpdateService::outdatedLibraries(),
             'domainCronStale' => $domainCronStale,
             'dnsCronStale' => $dnsCronStale,
             'title' => 'Settings'

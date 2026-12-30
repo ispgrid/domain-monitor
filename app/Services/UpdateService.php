@@ -879,10 +879,40 @@ class UpdateService
     }
 
     /**
-     * Check if composer.json or composer.lock changed
+     * Libraries whose installed version is not the one composer.lock asks for, as name => what is wrong.
+     * Empty when all match, or when there is nothing to compare.
+     *
+     * @return array<string, array{installed: ?string, needed: string}>
+     */
+    public static function outdatedLibraries(?string $lockFile = null): array
+    {
+        $root = dirname(__DIR__, 2);
+        $lock = json_decode((string)@file_get_contents($lockFile ?? $root . '/composer.lock'), true);
+        $installed = json_decode((string)@file_get_contents($root . '/vendor/composer/installed.json'), true);
+        if (!isset($lock['packages'], $installed['packages'])) {
+            return [];
+        }
+
+        $versions = array_column($installed['packages'], 'version', 'name');
+        $outdated = [];
+        foreach ($lock['packages'] as $package) {
+            $current = $versions[$package['name']] ?? null;
+            if ($current !== $package['version']) {
+                $outdated[$package['name']] = ['installed' => $current, 'needed' => $package['version']];
+            }
+        }
+        return $outdated;
+    }
+
+    /**
+     * Check if composer.json or composer.lock changed, or an earlier composer install never happened
      */
     private function checkComposerChanged(string $stagingDir): bool
     {
+        if (self::outdatedLibraries($stagingDir . '/composer.lock')) {
+            return true;
+        }
+
         $currentLock = $this->rootPath . '/composer.lock';
         $newLock = $stagingDir . '/composer.lock';
 
@@ -975,9 +1005,11 @@ class UpdateService
      */
     private function findComposer(): string
     {
+        $php = escapeshellarg(CommandRunner::phpBinary());
+
         // Check for local composer.phar first
         if (file_exists($this->rootPath . '/composer.phar')) {
-            return 'php ' . $this->rootPath . '/composer.phar';
+            return $php . ' ' . escapeshellarg($this->rootPath . '/composer.phar');
         }
 
         // Check if composer is in PATH
@@ -986,10 +1018,25 @@ class UpdateService
         exec($command, $output);
 
         if (!empty($output[0])) {
-            return trim($output[0]);
+            // "where" on Windows also lists the script without extension, which cmd can't run
+            $found = array_filter($output, fn($path) => preg_match('/\.(bat|exe|cmd)$/i', trim($path)));
+            return escapeshellarg(trim(PHP_OS_FAMILY === 'Windows' && $found ? reset($found) : $output[0]));
         }
 
-        // Fallback
+        // Usual locations, for web servers that run with a shorter PATH
+        if (PHP_OS_FAMILY === 'Windows') {
+            $phar = (getenv('ProgramData') ?: 'C:\\ProgramData') . '\\ComposerSetup\\bin\\composer.phar';
+            if (@is_file($phar)) {
+                return $php . ' ' . escapeshellarg($phar);
+            }
+        } else {
+            foreach (['/usr/local/bin/composer', '/usr/bin/composer', '/opt/cpanel/composer/bin/composer'] as $path) {
+                if ($this->isExecutableFile($path)) {
+                    return escapeshellarg($path);
+                }
+            }
+        }
+
         return 'composer';
     }
 
@@ -1598,7 +1645,7 @@ class UpdateService
             $zip->close();
         }
 
-        if ($lockBefore === (is_file($lock) ? md5_file($lock) : null)) {
+        if ($lockBefore === (is_file($lock) ? md5_file($lock) : null) && !self::outdatedLibraries()) {
             return 'not_needed';
         }
         return $this->canRunShellCommands() && $this->runComposerInstall() ? 'ran' : 'manual';

@@ -812,7 +812,12 @@ class InstallerController extends Controller
                     }
                     
                     $notificationService = new \App\Services\NotificationService();
-                    $notificationService->notifyAdminsUpgrade($fromVersion, $toVersion, count($executed));
+                    $notificationService->notifyAdminsUpgrade(
+                        $fromVersion,
+                        $toVersion,
+                        count($executed),
+                        (bool)\App\Services\UpdateService::outdatedLibraries()
+                    );
                 } catch (\Exception $e) {
                     // Don't fail upgrade if notification fails
                     $this->logger->error("Failed to create upgrade notification: " . $e->getMessage());
@@ -837,6 +842,9 @@ class InstallerController extends Controller
             \App\Services\UpdateService::protectBackups();
 
             $_SESSION['success'] = count($executed) . ' migration(s) executed successfully';
+            if (\App\Services\UpdateService::outdatedLibraries()) {
+                $_SESSION['warning'] = 'Some PHP libraries are older than this version needs. Run "composer install --no-dev" in the app\'s folder. Settings → Updates lists them.';
+            }
             $this->logger->info("Update completed successfully", ['migrations_executed' => count($executed)]);
             $this->redirect('/');
             

@@ -5,6 +5,12 @@ All notable changes to Domain Monitor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Libraries that stayed old after a failed Composer run** - When Composer failed during an update, later updates said it was not needed and the old PHP libraries stayed, without their security updates. The updater now compares what is installed with what the version needs, and **Settings → Updates** shows a warning with the affected libraries until they match
+- **Finding Composer** - The updater also looks in Composer's usual locations when the web server's PATH doesn't include it
+
 ## [2.0.0] - 2026-12-30
 
 ### Breaking changes

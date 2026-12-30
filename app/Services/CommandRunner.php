@@ -68,6 +68,12 @@ class CommandRunner
             return $candidate;
         }
 
+        // Under Apache on Windows, php.exe sits next to the php.ini in use
+        $candidate = dirname((string)php_ini_loaded_file()) . DIRECTORY_SEPARATOR . 'php.exe';
+        if (PHP_OS_FAMILY === 'Windows' && @is_file($candidate)) {
+            return $candidate;
+        }
+
         return 'php';
     }
 
