@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Helpers\InputValidator;
+use App\Models\Setting;
+use App\Services\Channels\WebhookUrlGuard;
 
 class SslService
 {
@@ -89,12 +91,16 @@ class SslService
         $hostname = strtolower(trim($hostname));
         $now = date('Y-m-d H:i:s');
 
-        $primary = $this->connect($hostname, $port, true);
+        // Looked up once, so both attempts below go to the addresses that were checked
+        $target = $this->resolveTarget($hostname);
+        $primary = $target['error'] === null
+            ? $this->connect($hostname, $port, true, $target['hosts'])
+            : ['success' => false, 'error' => $target['error'], 'certificate' => null];
         $verified = $primary['success'];
         $connection = $primary;
 
-        if (!$primary['success']) {
-            $fallback = $this->connect($hostname, $port, false);
+        if (!$primary['success'] && $target['error'] === null) {
+            $fallback = $this->connect($hostname, $port, false, $target['hosts']);
             if ($fallback['success']) {
                 $connection = $fallback;
             }
@@ -250,7 +256,55 @@ class SslService
         return $this->expiringDays;
     }
 
-    private function connect(string $hostname, int $port, bool $verifyPeer): array
+    /**
+     * Where to connect for a hostname: its public addresses, so nobody can use a check to reach this
+     * server or the local network. With the setting for private addresses on, the name itself.
+     *
+     * @return array{hosts: string[], error: ?string}
+     */
+    private function resolveTarget(string $hostname): array
+    {
+        if ($this->allowPrivate()) {
+            return ['hosts' => [$hostname], 'error' => null];
+        }
+
+        $ips = @gethostbynamel($hostname) ?: [];
+        $public = array_filter($ips, [WebhookUrlGuard::class, 'isPublicIp']);
+        // DNS itself is asked too: servers often list their own name in the hosts file as 127.0.1.1
+        foreach ([DNS_A => 'ip', DNS_AAAA => 'ipv6'] as $type => $key) {
+            if ($type === DNS_A && $public) {
+                continue;
+            }
+            foreach (@dns_get_record($hostname, $type) ?: [] as $record) {
+                if (!empty($record[$key])) {
+                    $ips[] = $record[$key];
+                }
+            }
+        }
+
+        $public = array_values(array_unique(array_filter($ips, [WebhookUrlGuard::class, 'isPublicIp'])));
+        if ($public) {
+            return ['hosts' => array_map(fn($ip) => str_contains($ip, ':') ? "[$ip]" : $ip, $public), 'error' => null];
+        }
+
+        return ['hosts' => [], 'error' => $ips
+            ? "{$hostname} points to a local or private network address ({$ips[0]}). An admin can allow this under Settings → Monitoring."
+            : "Could not resolve {$hostname}"];
+    }
+
+    private function allowPrivate(): bool
+    {
+        try {
+            return (new Setting())->getValue('ssl_allow_private', '0') === '1';
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * @param string[] $hosts Names or addresses to try, in this order
+     */
+    private function connect(string $hostname, int $port, bool $verifyPeer, array $hosts): array
     {
         $context = stream_context_create([
             'ssl' => [
@@ -274,15 +328,25 @@ class SslService
             return true;
         });
 
+        $socket = false;
+        $deadline = microtime(true) + self::CONNECT_TIMEOUT;
+
         try {
-            $socket = @stream_socket_client(
-                "ssl://{$hostname}:{$port}",
-                $errno,
-                $errstr,
-                self::CONNECT_TIMEOUT,
-                STREAM_CLIENT_CONNECT,
-                $context
-            );
+            foreach ($hosts as $host) {
+                $left = $deadline - microtime(true);
+                if ($socket || $left <= 0) {
+                    break;
+                }
+                $warning = null;
+                $socket = @stream_socket_client(
+                    "ssl://{$host}:{$port}",
+                    $errno,
+                    $errstr,
+                    $left,
+                    STREAM_CLIENT_CONNECT,
+                    $context
+                );
+            }
         } finally {
             restore_error_handler();
         }

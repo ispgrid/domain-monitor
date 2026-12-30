@@ -283,6 +283,7 @@ class SettingsController extends Controller
             $this->settingModel->setValue('watched_expired_days', implode(',', $watchedDays));
             $this->settingModel->updateNotificationStatusTriggers($statusTriggers);
             $this->settingModel->setValue('webhook_allow_private', isset($_POST['webhook_allow_private']) ? '1' : '0');
+            $this->settingModel->setValue('ssl_allow_private', isset($_POST['ssl_allow_private']) ? '1' : '0');
 
             $this->auditSettings('monitoring');
             $_SESSION['success'] = 'Settings updated successfully';

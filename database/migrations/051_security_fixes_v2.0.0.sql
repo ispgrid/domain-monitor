@@ -1,4 +1,4 @@
--- Update application version to 1.11.1
+-- Update application version to 2.0.0
 -- Security fixes, and repairs for databases that came from Hosteroid/domain-monitor 1.2.0
 -- Some columns are already there on those databases, and the updater skips what follows a failing
 -- statement, so every change below checks first instead of failing.
@@ -107,9 +107,13 @@ JOIN settings s ON s.setting_key = 'user_isolation_mode' AND s.setting_value = '
 SET d.registrar_account_id = NULL, d.registrar_expiration_date = NULL, d.auto_renew = NULL
 WHERE NOT (d.user_id <=> a.user_id);
 
+INSERT INTO settings (setting_key, setting_value, `type`, `description`) VALUES
+('ssl_allow_private', '0', 'boolean', 'Allow SSL checks on local and private network addresses')
+ON DUPLICATE KEY UPDATE setting_key = setting_key;
+
 UPDATE settings
-SET setting_value = '1.11.1'
+SET setting_value = '2.0.0'
 WHERE setting_key = 'app_version';
 
-INSERT INTO migrations (migration) VALUES ('051_security_fixes_v1.11.1.sql')
+INSERT INTO migrations (migration) VALUES ('051_security_fixes_v2.0.0.sql')
 ON DUPLICATE KEY UPDATE migration=migration;

@@ -654,7 +654,7 @@ INSERT INTO settings (setting_key, setting_value, `type`, `description`) VALUES
 ('app_name', 'Domain Monitor', 'string', 'Application name'),
 ('app_url', 'http://localhost:8000', 'string', 'Application URL'),
 ('app_timezone', 'UTC', 'string', 'Application timezone'),
-('app_version', '1.11.1','string', 'Application version number'),
+('app_version', '2.0.0','string', 'Application version number'),
 
 -- Email settings
 ('mail_host', 'smtp.mailtrap.io', 'string', 'SMTP server host'),
@@ -672,6 +672,7 @@ INSERT INTO settings (setting_key, setting_value, `type`, `description`) VALUES
 ('check_interval_hours', '24', 'string', 'Domain check interval in hours'),
 ('last_check_run', NULL, 'datetime', 'Last time cron job ran'),
 ('webhook_allow_private', '0', 'boolean', 'Allow webhook channels to reach local and private network addresses'),
+('ssl_allow_private', '0', 'boolean', 'Allow SSL checks on local and private network addresses'),
 
 -- Authentication settings
 ('registration_enabled', '0', 'boolean', 'Enable user registration'),

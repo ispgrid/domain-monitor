@@ -627,11 +627,11 @@
 
             <div class="border-t border-gray-200 dark:border-slate-700 my-6"></div>
 
-            <!-- Webhook addresses -->
+            <!-- Private network addresses -->
             <div class="mb-6">
                 <h4 class="text-base font-semibold text-gray-900 dark:text-white mb-4 flex items-center">
                     <i class="fas fa-network-wired text-primary mr-2"></i>
-                    Webhook Addresses
+                    Private Network Addresses
                 </h4>
                 <div class="flex items-start">
                     <div class="flex items-center h-5">
@@ -644,6 +644,19 @@
                             Allow webhooks to local and private network addresses
                         </label>
                         <p class="text-xs text-gray-500 dark:text-slate-400 mt-1">Webhook, Discord, Slack and Mattermost channels can't reach this server, the local network (10.x, 192.168.x, 172.16-31.x), or cloud metadata addresses, so a user can't use them to probe internal services. Tick this only if your chat server or automation tool runs on your own network and every user is trusted.</p>
+                    </div>
+                </div>
+                <div class="flex items-start mt-4">
+                    <div class="flex items-center h-5">
+                        <input type="checkbox" id="ssl_allow_private" name="ssl_allow_private" value="1"
+                               {{ (settings.ssl_allow_private ?? '0') == '1' ? 'checked' : '' }}
+                               class="w-4 h-4 text-primary border-gray-300 dark:border-slate-600 rounded focus:ring-primary">
+                    </div>
+                    <div class="ml-3">
+                        <label for="ssl_allow_private" class="text-sm font-medium text-gray-700 dark:text-slate-300">
+                            Allow SSL checks on local and private network addresses
+                        </label>
+                        <p class="text-xs text-gray-500 dark:text-slate-400 mt-1">Without this, hosts that only have a private address show as invalid. Tick it only if you monitor certificates inside your own network and every user is trusted.</p>
                     </div>
                 </div>
             </div>
@@ -1394,7 +1407,7 @@
                     <div>
                         <p class="text-sm font-medium text-gray-900 dark:text-white">Warning</p>
                         <p class="text-sm text-gray-700 dark:text-slate-300 mt-1">
-                            Rolling back will restore application files and database to the state before the last update. 
+                            Rolling back will restore application files, PHP libraries and database to the state before the last update.
                             If the database restore fails automatically, you can import the SQL backup manually from the <code class="text-xs bg-gray-100 dark:bg-slate-700 px-1 rounded">backups/</code> directory.
                         </p>
                     </div>
