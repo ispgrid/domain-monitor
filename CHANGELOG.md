@@ -5,7 +5,7 @@ All notable changes to Domain Monitor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.1] - 2026-12-30
 
 ### Fixed
 - **Libraries that stayed old after a failed Composer run** - When Composer failed during an update, later updates said it was not needed and the old PHP libraries stayed, without their security updates. The updater now compares what is installed with what the version needs, and **Settings → Updates** shows a warning with the affected libraries until they match
@@ -914,6 +914,7 @@ Migrations: 040_update_app_version_v1.4.1.sql
 ### Contributors
 - **@jadeops** - Auto-detected cron path improvement & XSS protection enhancement (PR #1)
 
+[2.0.1]: https://github.com/ispgrid/domain-monitor/releases/tag/v2.0.1
 [2.0.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v2.0.0
 [1.11.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.11.0
 [1.10.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.10.0
