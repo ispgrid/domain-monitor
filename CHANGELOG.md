@@ -881,3 +881,24 @@ Migrations: 040_update_app_version_v1.4.1.sql
 ### Contributors
 - **@jadeops** - Auto-detected cron path improvement & XSS protection enhancement (PR #1)
 
+[1.11.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.11.0
+[1.10.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.10.0
+[1.9.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.9.0
+[1.8.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.8.0
+[1.7.1]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.7.1
+[1.7.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.7.0
+[1.6.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.6.0
+[1.5.2]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.5.2
+[1.5.1]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.5.1
+[1.5.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.5.0
+[1.4.1]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.4.1
+[1.4.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.4.0
+[1.3.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.3.0
+[1.2.7]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.2.7
+[1.2.6]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.2.6
+[1.2.5]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.2.5
+[1.2.4]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.2.4
+[1.2.3]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.2.3
+[1.2.2]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.2.2
+[1.2.1]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.2.1
+[1.2.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.2.0
