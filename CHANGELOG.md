@@ -5,7 +5,14 @@ All notable changes to Domain Monitor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-30
+
+### Breaking changes
+- **SSL checks only connect to public addresses** - Any user could point a domain they monitor at `127.0.0.1` or a machine on the server's network and have the server connect to it. Hosts that only have a private address now show as **Invalid**, and send that alert once. If you monitor certificates inside your own network, tick **Allow SSL checks on local and private network addresses** under **Settings → Monitoring** right after updating
+- **Backups are readable by their owner only** - `backups/` and the files in it can be read only by the user PHP runs as, because database backups hold password hashes and channel credentials. Running the database update also closes the backups you already have. If you fetch or delete backups over FTP with another user, use SSH or your hosting's file manager
+
+### Changed
+- **Rollback** - A rollback also puts back the PHP libraries of the previous version, without needing Composer, and removes the files the update had added. A backup made by an older version has no libraries in it: Composer runs instead, or you are told to run it. An update that can't write a file now undoes itself
 
 ### Fixed
 - **Wrong lookup results** - Registered `.be` domains were shown as available, and `.de`, `.jp`, `.co.jp`, `.hu`, `.ch` and `.li` domains as an error. `.gr`, `.ph`, `.vn` and other endings without a WHOIS server showed the details of the ending itself (its nameservers and dates) instead of the domain's. For these, and for registries that refuse to answer, nameservers now come from DNS. `.jp` domains also get their expiry date. The corrected statuses don't send "registered" or "nameservers changed" alerts
@@ -16,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Switching from Hosteroid 1.2.0** - The sign-in limit, API tokens and the expiry switch of groups work after the switch, also if you already switched. The guide in the README covers 1.2.0
 
 ### Security
+- **Webhooks without PHP cURL** - Webhook, Discord, Slack, Mattermost, Gotify, ntfy, WACRM and WAHA requests go only to the address that was checked, also on servers without the cURL extension. Before, the name was looked up a second time there and could point somewhere else
 - **Provider data after a transfer** - In isolated mode, a domain transferred to another user no longer shows what the previous owner's Cloudflare or registrar account read. Links left by earlier transfers are removed
 - **Sessions after a password change** - A new password, a reset or disabling an account also ends sessions on servers that keep them in files
 - **Two-factor codes** - A code from an authenticator app works once, and backup codes are compared exactly
@@ -900,6 +908,7 @@ Migrations: 040_update_app_version_v1.4.1.sql
 ### Contributors
 - **@jadeops** - Auto-detected cron path improvement & XSS protection enhancement (PR #1)
 
+[2.0.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v2.0.0
 [1.11.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.11.0
 [1.10.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.10.0
 [1.9.0]: https://github.com/ispgrid/domain-monitor/releases/tag/v1.9.0

@@ -238,7 +238,7 @@ A ready-made image is published for each release on Docker Hub as [`ispgrid/doma
 docker compose exec db sh -c 'mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" "$MARIADB_DATABASE"' > backup.sql
 ```
 
-To stay on a version, use its tag instead of `latest`, for example `ispgrid/domain-monitor:1.9` (newest 1.9.x) or `:1.9.0`. The `dev` tag is built from the development branch for testing and is not meant for production.
+To stay on a version, use its tag instead of `latest`, for example `ispgrid/domain-monitor:2.0` (newest 2.0.x) or `:2.0.0`. The `dev` tag is built from the development branch for testing and is not meant for production.
 
 **Your data:** settings (`.env`, with the encryption key the installer creates), uploads, logs and caches live in the `/data` volume, the database in the `db` volume. Both survive updates; `docker compose down -v` deletes them.
 
@@ -267,7 +267,7 @@ Your database, settings, domains, users, 2FA and uploaded avatars are kept. Only
 - **API tokens** have to be made again under **Profile**: tokens made there are not accepted, and the API here is read only.
 - **Billing payments, price lists, zone file export and lookup notes** don't exist here. The payments stay in your database but are not shown, so export them to CSV first if you need them.
 - **Watchlist groups** become a choice per domain: their domains are set to **Watching to acquire it**.
-- `WEBHOOK_ALLOW_PRIVATE` in `.env` is not read. If your webhooks go to a private address, turn that on in **Settings** after the switch.
+- `WEBHOOK_ALLOW_PRIVATE` in `.env` is not read. If your webhooks or SSL checks go to a private address, allow that under **Settings → Monitoring** after the switch.
 
 **Before you start**
 
@@ -606,6 +606,8 @@ All system settings are managed through the **Settings** page (`/settings`) in y
   - Every 2 days
   - Weekly
 
+- **Private Network Addresses**: Webhooks and SSL checks only connect to public addresses. Allow local and private ones here, separately for each, if you need them
+
 #### System Settings
 - **Auto-Detected Cron Path**: Copy-paste ready cron commands with your actual installation path
 - **Log File Locations**: Find logs for troubleshooting
@@ -787,10 +789,9 @@ Domain Monitor/
 4. **Enable HTTPS** in production
 5. **Protect cron endpoints** - Ensure cron scripts aren't web-accessible
 6. **Regular updates** - Keep dependencies updated
-7. **Give accounts only to people you trust** - Every user can add domains and SSL checks for hosts under them, and those checks connect from your server, so they can reach hosts on its network
-8. **Install the PHP cURL extension** - Webhook, Gotify, ntfy, WACRM and WAHA requests use it to connect only to the address that was checked. Without it they still work, with that check done once before connecting
-9. **Keep backups private** - The updater saves database backups in `backups/`. On a server shared with other users, run `chmod 700 backups` so only its owner can read them
-10. **Rolling back across a release that changed PHP packages** - Run `composer install --no-dev` afterwards; the rollback restores the app's files but not `vendor/`
+7. **Give accounts only to people you trust** - Every user can add domains and SSL checks for hosts under them, and those checks connect from your server. They only go to public addresses, unless an admin ticks **Allow SSL checks on local and private network addresses** under **Settings → Monitoring**
+8. **Backups are private** - The updater keeps database backups in `backups/`, readable only by the user PHP runs as. If you download or delete them over FTP with another user, use SSH or your hosting's file manager instead
+9. **Rolling back** - A rollback restores the app's files, its PHP libraries and the database. If it tells you the libraries could not be put back, run `composer install --no-dev`
 
 ## 🐛 Troubleshooting
 
