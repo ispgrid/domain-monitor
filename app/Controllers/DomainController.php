@@ -249,7 +249,7 @@ class DomainController extends Controller
                 echo json_encode($exportData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
             } else {
                 // Build CSV in memory to avoid fopen('php://output') issues
-                $csvContent = $this->buildCsv($exportData, ['domain_name', 'status', 'registrar', 'expiration_date', 'tags', 'notification_group', 'notes']);
+                $csvContent = \App\Helpers\Csv::build($exportData, ['domain_name', 'status', 'registrar', 'expiration_date', 'tags', 'notification_group', 'notes']);
                 $logger->info("CSV content built", ['bytes' => strlen($csvContent)]);
 
                 header('Content-Type: text/csv; charset=utf-8');
@@ -271,22 +271,6 @@ class DomainController extends Controller
             $_SESSION['error'] = 'Export failed: ' . $e->getMessage();
             $this->redirect('/domains');
         }
-    }
-
-    /**
-     * Build CSV string in memory from array data
-     */
-    private function buildCsv(array $rows, array $headers): string
-    {
-        $handle = fopen('php://temp', 'r+');
-        fputcsv($handle, $headers, ',', '"', '\\');
-        foreach ($rows as $row) {
-            fputcsv($handle, array_values($row), ',', '"', '\\');
-        }
-        rewind($handle);
-        $csv = stream_get_contents($handle);
-        fclose($handle);
-        return $csv;
     }
 
     /**
@@ -350,7 +334,7 @@ class DomainController extends Controller
             $lines = array_filter(explode("\n", $content));
             $header = null;
             foreach ($lines as $line) {
-                $row = str_getcsv(trim($line), ',', '"', '\\');
+                $row = \App\Helpers\Csv::parseLine($line);
                 if (!$header) {
                     $header = array_map('strtolower', array_map('trim', $row));
                     continue;
@@ -378,6 +362,14 @@ class DomainController extends Controller
 
         // Form-level notification group
         $formGroupId = (int)($_POST['notification_group_id'] ?? 0);
+        if ($formGroupId > 0 && $isolationMode === 'isolated') {
+            $formGroup = $this->groupModel->find($formGroupId);
+            if (!$formGroup || $formGroup['user_id'] != $userId) {
+                $_SESSION['error'] = 'You can only assign domains to your own notification groups';
+                $this->redirect('/domains/bulk-add');
+                return;
+            }
+        }
 
         $added = 0;
         $skipped = 0;
@@ -2123,7 +2115,7 @@ class DomainController extends Controller
         }
 
         $tagModel = new \App\Models\Tag();
-        $tag = $tagModel->find($tagId);
+        $tag = $tagModel->findForUser($tagId, (int)\Core\Auth::id());
         if (!$tag) {
             $_SESSION['error'] = 'Tag not found';
             $this->redirect('/domains');
@@ -2176,7 +2168,7 @@ class DomainController extends Controller
         }
 
         $tagModel = new \App\Models\Tag();
-        $tag = $tagModel->find($tagId);
+        $tag = $tagModel->findForUser($tagId, (int)\Core\Auth::id());
         if (!$tag) {
             $_SESSION['error'] = 'Tag not found';
             $this->redirect('/domains');
@@ -2250,6 +2242,7 @@ class DomainController extends Controller
 
         try {
             $this->domainModel->update($domainId, ['user_id' => $targetUserId]);
+            $this->domainModel->detachOtherUsersAccounts();
 
             $groupUnlinked = false;
             if (!empty($domain['notification_group_id'])) {
@@ -2332,6 +2325,7 @@ class DomainController extends Controller
                 try {
                     $domain = $this->domainModel->find($domainId);
                     $this->domainModel->update($domainId, ['user_id' => $targetUserId]);
+                    $this->domainModel->detachOtherUsersAccounts();
 
                     $groupUnlinked = false;
                     if ($domain && !empty($domain['notification_group_id'])) {
@@ -2426,7 +2420,7 @@ class DomainController extends Controller
             $this->redirect('/domains');
         }
 
-        $zone = (new \App\Models\ProviderDnsZone())->findByDomain($id);
+        $zone = (new \App\Models\ProviderDnsZone())->getForDomain($id);
         $account = $zone ? (new \App\Models\RegistrarAccount())->find((int)$zone['account_id']) : null;
         if (!$zone || !$account) {
             $_SESSION['error'] = 'This domain is not linked to a DNS provider zone';

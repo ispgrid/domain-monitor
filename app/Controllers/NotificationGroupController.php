@@ -164,7 +164,7 @@ class NotificationGroupController extends Controller
                     }
                 }
 
-                $csvContent = $this->buildCsv($csvRows, ['group_name', 'group_description', 'alerts', 'channel_type', 'channel_config', 'is_active']);
+                $csvContent = \App\Helpers\Csv::build($csvRows, ['group_name', 'group_description', 'alerts', 'channel_type', 'channel_config', 'is_active']);
                 $logger->info("CSV content built", ['bytes' => strlen($csvContent)]);
 
                 header('Content-Type: text/csv; charset=utf-8');
@@ -194,22 +194,6 @@ class NotificationGroupController extends Controller
     private function alertSettingsFromList(array $alerts): array
     {
         return NotificationGroup::alertSettingsFromPost(array_fill_keys(array_map(fn($t) => 'notify_' . $t, $alerts), 1));
-    }
-
-    /**
-     * Build CSV string in memory from array data
-     */
-    private function buildCsv(array $rows, array $headers): string
-    {
-        $handle = fopen('php://temp', 'r+');
-        fputcsv($handle, $headers, ',', '"', '\\');
-        foreach ($rows as $row) {
-            fputcsv($handle, array_values($row), ',', '"', '\\');
-        }
-        rewind($handle);
-        $csv = stream_get_contents($handle);
-        fclose($handle);
-        return $csv;
     }
 
     /**
@@ -321,7 +305,7 @@ class NotificationGroupController extends Controller
             $csvGroups = [];
 
             foreach ($lines as $line) {
-                $row = str_getcsv(trim($line), ',', '"', '\\');
+                $row = \App\Helpers\Csv::parseLine($line);
                 if (!$header) {
                     $header = array_map('strtolower', array_map('trim', $row));
                     continue;
@@ -1257,6 +1241,7 @@ class NotificationGroupController extends Controller
             
             $domainModel = new \App\Models\Domain();
             $domainsTransferred = $domainModel->updateWhere(['notification_group_id' => $groupId], ['user_id' => $targetUserId]);
+            $domainModel->detachOtherUsersAccounts();
 
             $tagModel = new \App\Models\Tag();
             $tagsRemoved = $tagModel->removeOtherUserTagsFromDomainsByGroup($groupId, $targetUserId);
@@ -1330,6 +1315,7 @@ class NotificationGroupController extends Controller
                     $this->groupModel->update($groupId, ['user_id' => $targetUserId]);
                     
                     $domainsTransferred = $domainModel->updateWhere(['notification_group_id' => $groupId], ['user_id' => $targetUserId]);
+                    $domainModel->detachOtherUsersAccounts();
                     $tagsRemoved = $tagModel->removeOtherUserTagsFromDomainsByGroup($groupId, $targetUserId);
 
                     $logger->info('Notification group transferred (bulk)', [

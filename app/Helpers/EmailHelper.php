@@ -352,6 +352,7 @@ class EmailHelper
         try {
             $appSettings = self::getAppSettings();
             $verifyUrl = $appSettings['app_url'] . '/verify-email?token=' . $token;
+            $safeName = htmlspecialchars($fullName, ENT_QUOTES, 'UTF-8');
             
             $subject = 'Verify Your Email Address';
             
@@ -363,7 +364,7 @@ class EmailHelper
                 </div>
                 
                 <div style='background: #f9f9f9; padding: 30px; border: 1px solid #ddd;'>
-                    <h3 style='color: #333; margin-top: 0;'>Hello {$fullName},</h3>
+                    <h3 style='color: #333; margin-top: 0;'>Hello {$safeName},</h3>
                     
                     <p style='color: #555; line-height: 1.6; margin-bottom: 20px;'>
                         Thank you for registering with {$appSettings['app_name']}! To complete your account setup, 
@@ -433,6 +434,7 @@ class EmailHelper
         try {
             $appSettings = self::getAppSettings();
             $resetUrl = $appSettings['app_url'] . '/reset-password?token=' . $token;
+            $safeName = htmlspecialchars($fullName, ENT_QUOTES, 'UTF-8');
             
             $subject = 'Reset Your Password';
             
@@ -444,7 +446,7 @@ class EmailHelper
                 </div>
                 
                 <div style='background: #f9f9f9; padding: 30px; border: 1px solid #ddd;'>
-                    <h3 style='color: #333; margin-top: 0;'>Hello {$fullName},</h3>
+                    <h3 style='color: #333; margin-top: 0;'>Hello {$safeName},</h3>
                     
                     <p style='color: #555; line-height: 1.6; margin-bottom: 20px;'>
                         We received a request to reset your password for your {$appSettings['app_name']} account. 
@@ -543,6 +545,7 @@ class EmailHelper
         try {
             $appSettings = self::getAppSettings();
             $subject = 'Your Two-Factor Authentication Code';
+            $safeName = htmlspecialchars($fullName, ENT_QUOTES, 'UTF-8');
             
             // Create a properly formatted HTML email
             $htmlContent = "
@@ -554,7 +557,7 @@ class EmailHelper
                 <div style='background: #f9f9f9; padding: 30px; border: 1px solid #ddd;'>
                     <h3 style='color: #333; margin-top: 0;'>Your Verification Code</h3>
                     
-                    <p style='color: #555; line-height: 1.6; margin-bottom: 20px;'>Hello {$fullName},</p>
+                    <p style='color: #555; line-height: 1.6; margin-bottom: 20px;'>Hello {$safeName},</p>
                     
                     <p style='color: #555; line-height: 1.6; margin-bottom: 20px;'>
                         Use this code to complete your two-factor authentication:

@@ -52,19 +52,19 @@ $dotenv = Dotenv::createImmutable(__DIR__ . '/..');
 try {
     $dotenv->load();
 } catch (\Throwable $e) {
-    // If .env is missing, create a minimal one or use defaults
-    if (!file_exists(__DIR__ . '/../.env')) {
-        // Show helpful error about missing .env file
-        throw new \Exception(
-            ".env file not found! Please copy env.example.txt to .env and configure your settings.\n\n" .
+    // Said here and not through the error page: the message of a file that can't be read quotes the
+    // value it stopped at, which can be a password, so it is not shown or logged
+    $problem = file_exists(__DIR__ . '/../.env')
+        ? "The .env file can't be read. Check its lines: a value with spaces or # needs \"double quotes\" around it."
+        : ".env file not found! Please copy env.example.txt to .env and configure your settings.\n\n" .
             "Quick fix:\n" .
             "1. Copy env.example.txt to .env\n" .
             "2. Update database credentials in .env\n" .
-            "3. Set APP_ENV=development or production\n\n" .
-            "Original error: " . $e->getMessage()
-        );
-    }
-    throw $e;
+            "3. Set APP_ENV=development or production";
+    error_log('Domain Monitor: ' . strtok($problem, "\n"));
+    http_response_code(500);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit($problem);
 }
 ErrorHandler::refreshEnvironment();
 

@@ -177,6 +177,7 @@ class AuthController extends Controller
         if ($policy !== 'disabled' && $user['two_factor_enabled']) {
             // User has 2FA enabled - require verification
             $_SESSION['user_id'] = $user['id'];
+            $_SESSION['session_version'] = (int)($user['session_version'] ?? 0);
             $_SESSION['username'] = $user['username'];
             $_SESSION['full_name'] = \App\Models\User::displayName($user);
             $_SESSION['email'] = $user['email'];
@@ -204,6 +205,7 @@ class AuthController extends Controller
 
         // Login successful - create session
         $_SESSION['user_id'] = $user['id'];
+        $_SESSION['session_version'] = (int)($user['session_version'] ?? 0);
         $_SESSION['username'] = $user['username'];
         $_SESSION['full_name'] = \App\Models\User::displayName($user);
         $_SESSION['email'] = $user['email'];
@@ -824,6 +826,7 @@ class AuthController extends Controller
                 
                 if ($user && $user['is_active']) {
                     $_SESSION['user_id'] = $user['id'];
+                    $_SESSION['session_version'] = (int)($user['session_version'] ?? 0);
                     $_SESSION['username'] = $user['username'];
                     $_SESSION['full_name'] = \App\Models\User::displayName($user);
                     $_SESSION['email'] = $user['email'];

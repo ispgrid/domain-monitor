@@ -92,4 +92,13 @@ class RegistrarAccount extends Model
             'last_error' => $error,
         ]);
     }
+
+    /**
+     * SQL for queries that join domains d and registrar_accounts a: in isolated mode a domain only shows
+     * what its own owner's account read
+     */
+    public static function ownerCondition(): string
+    {
+        return (new Setting())->getValue('user_isolation_mode', 'shared') === 'isolated' ? ' AND a.user_id = d.user_id' : '';
+    }
 }

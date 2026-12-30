@@ -572,21 +572,10 @@ class Domain extends Model
             return 0;
         }
 
-        // Build WHERE clause
-        $whereClause = [];
-        $params = [];
-        
-        foreach ($conditions as $field => $value) {
-            $whereClause[] = "{$field} = ?";
-            $params[] = $value;
-        }
-
-        // Build SET clause
-        $setClause = [];
-        foreach ($data as $field => $value) {
-            $setClause[] = "{$field} = ?";
-            $params[] = $value;
-        }
+        // Values in the order of the statement: SET first, then WHERE
+        $params = [...array_values($data), ...array_values($conditions)];
+        $setClause = array_map(fn($field) => "{$field} = ?", array_keys($data));
+        $whereClause = array_map(fn($field) => "{$field} = ?", array_keys($conditions));
 
         $sql = "UPDATE domains SET " . implode(', ', $setClause) . " WHERE " . implode(' AND ', $whereClause);
         
@@ -641,5 +630,32 @@ class Domain extends Model
 
         return $domain;
     }
-}
 
+    /**
+     * Isolated mode: forget what another user's provider account (Cloudflare zone, registrar date, auto-renew)
+     * read for a domain, after it changed owner. In shared mode everyone sees every domain, so nothing changes.
+     */
+    public function detachOtherUsersAccounts(): void
+    {
+        if ((new Setting())->getValue('user_isolation_mode', 'shared') !== 'isolated') {
+            return;
+        }
+        try {
+            $this->db->exec(
+                "DELETE z FROM provider_dns_zones z JOIN domains d ON d.id = z.domain_id
+                 JOIN registrar_accounts a ON a.id = z.account_id WHERE NOT (d.user_id <=> a.user_id)"
+            );
+            $this->db->exec(
+                "UPDATE registrar_domains r JOIN domains d ON d.id = r.domain_id
+                 JOIN registrar_accounts a ON a.id = r.account_id SET r.domain_id = NULL WHERE NOT (d.user_id <=> a.user_id)"
+            );
+            $this->db->exec(
+                "UPDATE domains d JOIN registrar_accounts a ON a.id = d.registrar_account_id
+                 SET d.registrar_account_id = NULL, d.registrar_expiration_date = NULL, d.auto_renew = NULL
+                 WHERE NOT (d.user_id <=> a.user_id)"
+            );
+        } catch (\PDOException $e) {
+            // Tables missing until the update's migration has run; reading checks the owner as well
+        }
+    }
+}

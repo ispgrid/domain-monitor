@@ -157,7 +157,8 @@ class RegistrarDomain extends Model
         $stmt = $this->db->prepare(
             "SELECT r.*, a.label AS account_label, a.provider, a.domains_synced_at
              FROM registrar_domains r JOIN registrar_accounts a ON a.id = r.account_id
-             WHERE r.domain_id = ? AND r.account_id = ?"
+             JOIN domains d ON d.id = r.domain_id
+             WHERE r.domain_id = ? AND r.account_id = ?" . RegistrarAccount::ownerCondition()
         );
         $stmt->execute([$domainId, $accountId]);
         $row = $stmt->fetch();

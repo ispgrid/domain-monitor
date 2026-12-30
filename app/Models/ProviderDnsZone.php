@@ -12,14 +12,16 @@ class ProviderDnsZone extends Model
     protected static string $table = 'provider_dns_zones';
 
     /**
-     * The domain's zone with the account's label and provider, records and comparison decoded
+     * The domain's zone with the account's label and provider, records and comparison decoded.
+     * In isolated mode only when the account belongs to the domain's owner.
      */
     public function getForDomain(int $domainId): ?array
     {
         $stmt = $this->db->prepare(
             "SELECT z.*, a.label AS account_label, a.provider, a.user_id AS account_user_id
              FROM provider_dns_zones z JOIN registrar_accounts a ON a.id = z.account_id
-             WHERE z.domain_id = ?"
+             JOIN domains d ON d.id = z.domain_id
+             WHERE z.domain_id = ?" . RegistrarAccount::ownerCondition()
         );
         $stmt->execute([$domainId]);
         $zone = $stmt->fetch();

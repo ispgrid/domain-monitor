@@ -25,8 +25,8 @@ class ErrorHandler
     public function __construct()
     {
         $this->logger = new Logger('errors');
-        // Default to development if APP_ENV not set (show debug info for config errors)
-        $this->isDevelopment = ($_ENV['APP_ENV'] ?? 'development') === 'development';
+        // Without APP_ENV (.env not read yet, or not readable) no debug page: it can show settings
+        $this->isDevelopment = ($_ENV['APP_ENV'] ?? 'production') === 'development';
         
         // Initialize ErrorLog model if database is available
         try {
@@ -131,7 +131,7 @@ class ErrorHandler
             'error_message' => $exception->getMessage(),
             'error_file' => $exception->getFile(),
             'error_line' => $exception->getLine(),
-            'stack_trace' => json_encode($exception->getTrace(), JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '[]',
+            'stack_trace' => json_encode($this->traceWithoutArguments($exception), JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '[]',
             'request_method' => $_SERVER['REQUEST_METHOD'] ?? 'CLI',
             'request_uri' => $_SERVER['REQUEST_URI'] ?? 'N/A',
             'request_data' => json_encode($requestData),
@@ -143,6 +143,14 @@ class ErrorHandler
             'memory_usage' => memory_get_usage(true),
             'occurred_at' => date('Y-m-d H:i:s')
         ];
+    }
+
+    /**
+     * The trace without the values functions were called with: they can be passwords
+     */
+    private function traceWithoutArguments(\Throwable $exception): array
+    {
+        return array_map(static fn(array $frame): array => array_diff_key($frame, ['args' => true]), $exception->getTrace());
     }
 
     /**
@@ -186,7 +194,7 @@ class ErrorHandler
     {
         $sensitive = ['password', 'password_confirm', 'current_password', 'new_password', 
                      'token', 'csrf_token', 'api_key', 'secret', 'bot_token', 
-                     'mail_password', 'webhook_url', 'captcha_secret_key'];
+                     'mail_password', 'webhook_url', 'captcha_secret_key', 'backup_codes', 'verification_code'];
         
         $sanitized = [];
         foreach ($data as $key => $value) {
@@ -379,13 +387,13 @@ class ErrorHandler
 
     /**
      * Re-read APP_ENV once .env is loaded. The global handlers are registered before that,
-     * so without this a production install would keep showing debug pages for errors that
+     * so without this a development install would never show debug pages for errors that
      * reach them (bootstrap failures, fatal errors).
      */
     public static function refreshEnvironment(): void
     {
         if (self::$global !== null) {
-            self::$global->isDevelopment = ($_ENV['APP_ENV'] ?? 'development') === 'development';
+            self::$global->isDevelopment = ($_ENV['APP_ENV'] ?? 'production') === 'development';
         }
     }
 
@@ -394,6 +402,9 @@ class ErrorHandler
      */
     public static function register(): self
     {
+        // Traces written to the logs elsewhere (getTraceAsString) leave out the arguments too
+        ini_set('zend.exception_ignore_args', '1');
+
         $handler = new self();
         self::$global = $handler;
         

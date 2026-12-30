@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
     two_factor_secret VARCHAR(32) NULL,
     two_factor_backup_codes TEXT NULL,
     two_factor_setup_at TIMESTAMP NULL,
+    two_factor_last_step INT UNSIGNED NULL,
     full_name VARCHAR(255),
     avatar VARCHAR(255) NULL,
     domain_list_columns VARCHAR(500) NULL COMMENT 'JSON list of column keys; NULL = default columns',
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
     last_login TIMESTAMP NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    session_version INT UNSIGNED NOT NULL DEFAULT 0,
     INDEX idx_username (username),
     INDEX idx_email (email),
     INDEX idx_role (role)
@@ -652,7 +654,7 @@ INSERT INTO settings (setting_key, setting_value, `type`, `description`) VALUES
 ('app_name', 'Domain Monitor', 'string', 'Application name'),
 ('app_url', 'http://localhost:8000', 'string', 'Application URL'),
 ('app_timezone', 'UTC', 'string', 'Application timezone'),
-('app_version', '1.11.0','string', 'Application version number'),
+('app_version', '1.11.1','string', 'Application version number'),
 
 -- Email settings
 ('mail_host', 'smtp.mailtrap.io', 'string', 'SMTP server host'),

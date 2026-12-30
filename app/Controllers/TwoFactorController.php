@@ -248,12 +248,14 @@ class TwoFactorController extends Controller
 
         $verificationCode = trim($_POST['verification_code'] ?? '');
         $verified = false;
+        $method = 'unknown';
 
         if (!empty($verificationCode)) {
             // Try TOTP code first (6 digits)
             if (strlen($verificationCode) === 6 && is_numeric($verificationCode)) {
-                if ($this->twoFactorService->verifyTotpCode($user['two_factor_secret'], $verificationCode)) {
+                if ($this->twoFactorService->useTotpCode($user, $verificationCode)) {
                     $verified = true;
+                    $method = 'totp';
                 }
             }
 
@@ -261,6 +263,7 @@ class TwoFactorController extends Controller
             if (!$verified && strlen($verificationCode) === 6 && is_numeric($verificationCode)) {
                 if ($this->twoFactorService->verifyEmailCode($userId, $verificationCode)) {
                     $verified = true;
+                    $method = 'email';
                 }
             }
 
@@ -268,6 +271,7 @@ class TwoFactorController extends Controller
             if (!$verified && strlen($verificationCode) === 8) {
                 if ($this->twoFactorService->verifyBackupCode($userId, $verificationCode)) {
                     $verified = true;
+                    $method = 'backup';
                 }
             }
         }
@@ -283,19 +287,6 @@ class TwoFactorController extends Controller
             $pendingRemember = !empty($_SESSION['pending_remember']);
             unset($_SESSION['2fa_required']);
             unset($_SESSION['pending_remember']);
-            
-            // Determine which method was used
-            $method = 'unknown';
-            if (strlen($verificationCode) === 6 && is_numeric($verificationCode)) {
-                // Try to determine if it was TOTP or email by checking which one succeeded
-                if ($this->twoFactorService->verifyTotpCode($user['two_factor_secret'], $verificationCode)) {
-                    $method = 'totp';
-                } else {
-                    $method = 'email';
-                }
-            } elseif (strlen($verificationCode) === 8) {
-                $method = 'backup';
-            }
 
             $this->logger->info('2FA verification successful', [
                 'user_id' => $userId,
@@ -436,7 +427,7 @@ class TwoFactorController extends Controller
         $verified = false;
         
         // Try TOTP code first
-        if ($this->twoFactorService->verifyTotpCode($user['two_factor_secret'], $verificationCode)) {
+        if ($this->twoFactorService->useTotpCode($user, $verificationCode)) {
             $verified = true;
         }
         

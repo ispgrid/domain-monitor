@@ -784,6 +784,7 @@ class SettingsController extends Controller
             
             // Set isolation mode
             $this->settingModel->setValue('user_isolation_mode', 'isolated');
+            $domainModel->detachOtherUsersAccounts();
             
             return [
                 'success' => true,

@@ -69,6 +69,7 @@ class PasskeyController extends Controller
 
         unset($_SESSION['2fa_required'], $_SESSION['pending_remember']);
         $_SESSION['user_id'] = $user['id'];
+        $_SESSION['session_version'] = (int)($user['session_version'] ?? 0);
         $_SESSION['username'] = $user['username'];
         $_SESSION['full_name'] = \App\Models\User::displayName($user);
         $_SESSION['email'] = $user['email'];

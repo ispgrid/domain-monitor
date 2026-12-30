@@ -176,10 +176,22 @@ class SessionManager extends Model
     }
 
     /**
-     * Sign a user out everywhere: their sessions and remember-me tokens, optionally keeping one session
+     * Sign a user out everywhere: their sessions and remember-me tokens, optionally keeping one session.
+     * File sessions have no row to delete, so SessionValidator ends them by the account's session_version.
      */
     public function revokeUser(int $userId, ?string $keepSessionId = null): int
     {
+        try {
+            $this->db->prepare("UPDATE users SET session_version = session_version + 1 WHERE id = ?")->execute([$userId]);
+            if ($keepSessionId && $keepSessionId === session_id()) {
+                $stmt = $this->db->prepare("SELECT session_version FROM users WHERE id = ?");
+                $stmt->execute([$userId]);
+                $_SESSION['session_version'] = (int)$stmt->fetchColumn();
+            }
+        } catch (\PDOException $e) {
+            // Column missing until the update's migration has run
+        }
+
         if ($keepSessionId) {
             $stmt = $this->db->prepare(
                 "DELETE FROM remember_tokens WHERE user_id = ? AND (session_id IS NULL OR session_id != ?)"

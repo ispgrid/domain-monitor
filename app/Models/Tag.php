@@ -22,6 +22,19 @@ class Tag extends Model
     }
 
     /**
+     * Find a tag the user may use: in isolated mode their own or a global one, otherwise any
+     */
+    public function findForUser(int $id, int $userId): ?array
+    {
+        $tag = $this->find($id);
+        $isolated = (new Setting())->getValue('user_isolation_mode', 'shared') === 'isolated';
+        if ($tag && $isolated && $tag['user_id'] !== null && (int)$tag['user_id'] !== $userId) {
+            return null;
+        }
+        return $tag;
+    }
+
+    /**
      * Get all tags with usage count
      */
     public function getAllWithUsage(?int $userId = null): array
