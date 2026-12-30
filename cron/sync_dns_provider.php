@@ -2,10 +2,10 @@
 <?php
 
 /**
- * Sync one DNS provider account (Cloudflare) in the background
+ * Sync one provider account in the background: its registrar domains, then its DNS zones
  *
  * Started by Sync now on the Integrations page, so a big account doesn't hold the browser request.
- * Every account is also synced by check_dns.php, so this is not a cron job.
+ * Registrar domains are also read by check_domains.php and zones by check_dns.php, so this is not a cron job.
  *
  * Usage:
  *   php cron/sync_dns_provider.php --account=12
@@ -18,6 +18,8 @@ use App\Models\RegistrarAccount;
 use App\Models\Setting;
 use App\Services\Logger;
 use App\Services\ProviderDnsSync;
+use App\Services\RegistrarSync;
+use App\Controllers\IntegrationController;
 use Core\Database;
 
 if (php_sapi_name() !== 'cli') {
@@ -59,19 +61,21 @@ if (!$account) {
 $logger = new Logger('provider-dns');
 $started = microtime(true);
 
-// syncAccount stores ok or error on the account, which ends the "syncing" state
+$registrar = (new RegistrarSync())->syncAccount($account);
+// The DNS sync stores ok or error on the account, which ends the "syncing" state
 $result = (new ProviderDnsSync())->syncAccount($account);
 
-$logger->info('Background provider DNS sync finished', [
+$logger->info('Background provider sync finished', [
     'account_id' => $accountId,
     'zones' => $result['zones'],
     'linked' => $result['linked'],
     'mismatched' => $result['mismatched'],
     'alerts' => $result['alerts'],
-    'error' => $result['error'],
+    'domains_found' => $registrar['found'],
+    'domains_waiting' => $registrar['waiting'],
+    'error' => $registrar['error'] ?? $result['error'],
     'seconds' => round(microtime(true) - $started, 1),
 ]);
 
-echo "{$account['label']}: {$result['zones']} zone(s), {$result['linked']} matched, {$result['mismatched']} differ from public DNS"
-    . ($result['error'] ? " - {$result['error']}" : '') . "\n";
-exit($result['error'] ? 1 : 0);
+echo "{$account['label']}: " . IntegrationController::describe($account, $registrar, $result) . "\n";
+exit(($registrar['error'] ?? $result['error']) ? 1 : 0);

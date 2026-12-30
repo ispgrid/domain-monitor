@@ -673,6 +673,7 @@ class DomainController extends Controller
         $this->view('domains/edit', [
             'domain' => $domain,
             'manualExpiration' => \App\Helpers\DomainHelper::isManualExpiration($domain),
+            'registrarExpiration' => \App\Helpers\DomainHelper::registrarExpiration($domain),
             'groups' => $groups,
             'availableTags' => $availableTags,
             'referrer' => $referrer,
@@ -710,6 +711,11 @@ class DomainController extends Controller
         $purpose = \App\Models\Domain::purposeFromPost($_POST);
         $tagsInput = trim($_POST['tags'] ?? '');
         $manualExpirationDate = !empty($_POST['manual_expiration_date']) ? $_POST['manual_expiration_date'] : null;
+        // A date from the registrar account wins, so the field is read only for linked domains
+        $registrarExpiration = \App\Helpers\DomainHelper::registrarExpiration($domain);
+        if ($registrarExpiration !== null) {
+            $manualExpirationDate = $registrarExpiration;
+        }
         
         // Validate tags
         $tagValidation = \App\Helpers\InputValidator::validateTags($tagsInput);
@@ -857,7 +863,7 @@ class DomainController extends Controller
             return null;
         }
 
-        $expirationDate = $whoisData['expiration_date'] ?? $domain['expiration_date'];
+        $expirationDate = \App\Helpers\DomainHelper::effectiveExpiration($domain, $whoisData);
         $status = $this->whoisService->getDomainStatus($expirationDate, $whoisData['status'] ?? [], $whoisData);
 
         $this->domainModel->update($id, [
@@ -1410,6 +1416,17 @@ class DomainController extends Controller
         } catch (\PDOException $e) {
             $providerZone = null; // table missing until the update's migration has run
         }
+        $registrarLink = null;
+        if (!empty($domain['registrar_account_id'])) {
+            try {
+                $registrarLink = (new \App\Models\RegistrarDomain())->getForDomain($id, (int)$domain['registrar_account_id']);
+                if ($registrarLink) {
+                    $registrarLink['provider_label'] = \App\Services\Registrars\ProviderRegistry::label($registrarLink['provider']);
+                }
+            } catch (\PDOException $e) {
+                $registrarLink = null;
+            }
+        }
         $sslCertificates = $this->getFormattedSslCertificates($id, $domain['domain_name']);
         $sslStats = $this->buildSslStats($sslCertificates);
 
@@ -1442,6 +1459,7 @@ class DomainController extends Controller
             'dnsIpDetails' => $dnsIpDetails,
             'dnsHistory' => $dnsHistory,
             'providerZone' => $providerZone,
+            'registrarLink' => $registrarLink,
             'cfRecordFlags' => $providerZone ? \App\Models\ProviderDnsZone::recordFlags($providerZone['records']) : [],
             'cfZoneHostCount' => $providerZone ? count((new \App\Models\ProviderDnsZone())->hostsForDomain($id)) : 0,
             'driftGraceMinutes' => \App\Services\ProviderDnsSync::DRIFT_GRACE_MINUTES,
@@ -1731,8 +1749,8 @@ class DomainController extends Controller
                 continue;
             }
 
-            // Use WHOIS expiration date if available, otherwise preserve manual expiration date
-            $expirationDate = $whoisData['expiration_date'] ?? $domain['expiration_date'];
+            // Registrar account date first, then WHOIS, then the saved (manual) date
+            $expirationDate = \App\Helpers\DomainHelper::effectiveExpiration($domain, $whoisData);
             
             $status = $this->whoisService->getDomainStatus($expirationDate, $whoisData['status'] ?? [], $whoisData);
 

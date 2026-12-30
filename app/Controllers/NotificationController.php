@@ -234,6 +234,7 @@ class NotificationController extends Controller
             'system_upgrade' => 'arrow-up',
             'update_available' => 'cloud-download-alt',
             'cron_problem' => 'clock',
+            'registrar_new_domains' => 'plug',
             default => 'bell'
         };
     }
@@ -261,6 +262,7 @@ class NotificationController extends Controller
             'system_upgrade' => 'indigo',
             'update_available' => 'blue',
             'cron_problem' => 'red',
+            'registrar_new_domains' => 'blue',
             default => 'gray'
         };
     }

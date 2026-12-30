@@ -18,7 +18,7 @@ class RegistrarAccount extends Model
     public function getByUser(int $userId): array
     {
         $stmt = $this->db->prepare(
-            "SELECT a.id, a.user_id, a.provider, a.label, a.is_active, a.last_sync_at, a.last_status, a.last_error, a.created_at,
+            "SELECT a.id, a.user_id, a.provider, a.label, a.is_active, a.last_sync_at, a.last_status, a.last_error, a.created_at, a.domains_synced_at, a.domains_error,
                     (a.last_status = 'syncing' AND a.updated_at > NOW() - INTERVAL " . self::SYNC_TIMEOUT_MINUTES . " MINUTE) AS is_syncing,
                     (SELECT COUNT(*) FROM provider_dns_zones z WHERE z.account_id = a.id) AS zone_count
              FROM registrar_accounts a WHERE a.user_id = ? ORDER BY a.label ASC"

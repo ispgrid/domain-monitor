@@ -30,6 +30,7 @@ class DomainHelper
         
         // Check if expiration date is manual (not from WHOIS/RDAP)
         $domain['isManualExpiration'] = self::isManualExpiration($domain);
+        $domain['isRegistrarExpiration'] = self::isRegistrarExpiration($domain);
         
         return $domain;
     }
@@ -50,12 +51,55 @@ class DomainHelper
     }
 
     /**
-     * Check if expiration date is manually set (not from WHOIS/RDAP)
+     * The expiry date from the domain's registrar account, or null when it isn't linked to one or the registrar gave none.
+     * It wins over WHOIS and hand-entered dates. RegistrarSync::releaseStaleDates clears it when the account is no longer read.
+     */
+    public static function registrarExpiration(array $domain): ?string
+    {
+        return !empty($domain['registrar_account_id']) && !empty($domain['registrar_expiration_date'])
+            ? (string)$domain['registrar_expiration_date']
+            : null;
+    }
+
+    /**
+     * The expiry date to save after a WHOIS lookup: registrar date, else the WHOIS date, else the saved one (entered by hand)
+     */
+    public static function effectiveExpiration(array $domain, ?array $whoisData): ?string
+    {
+        return self::registrarExpiration($domain) ?? ($whoisData['expiration_date'] ?? null) ?? ($domain['expiration_date'] ?? null);
+    }
+
+    public static function isRegistrarExpiration(array $domain): bool
+    {
+        $registrar = self::registrarExpiration($domain);
+        return $registrar !== null && $registrar === (string)($domain['expiration_date'] ?? '');
+    }
+
+    /**
+     * Where the saved expiry date came from: registrar, manual, whois, or null when there is none
+     */
+    public static function expirationSource(array $domain): ?string
+    {
+        if (empty($domain['expiration_date'])) {
+            return null;
+        }
+        if (self::isRegistrarExpiration($domain)) {
+            return 'registrar';
+        }
+        return self::isManualExpiration($domain) ? 'manual' : 'whois';
+    }
+
+    /**
+     * Check if expiration date is manually set (not from WHOIS/RDAP or the registrar account)
      */
     public static function isManualExpiration(array $domain): bool
     {
         // If no expiration date, it's not manual
         if (empty($domain['expiration_date'])) {
+            return false;
+        }
+
+        if (self::isRegistrarExpiration($domain)) {
             return false;
         }
         

@@ -234,7 +234,10 @@ foreach ($domains as $domain) {
 
 // DNS provider zones (Cloudflare): read them and compare with public DNS
 try {
-    $accounts = (new RegistrarAccount())->getActive();
+    $accounts = array_filter(
+        (new RegistrarAccount())->getActive(),
+        fn($account) => \App\Services\Registrars\ProviderRegistry::supports($account['provider'], \App\Services\Registrars\DnsProviderInterface::class)
+    );
     if (!empty($accounts)) {
         logMessage("
 Syncing " . count($accounts) . " DNS provider account(s)");

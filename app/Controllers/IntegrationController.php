@@ -3,15 +3,22 @@
 namespace App\Controllers;
 
 use App\Models\AuditLog;
+use App\Models\NotificationGroup;
 use App\Models\RegistrarAccount;
+use App\Models\RegistrarDomain;
+use App\Models\Setting;
 use App\Services\CommandRunner;
 use App\Services\ProviderDnsSync;
+use App\Services\RegistrarSync;
+use App\Services\Registrars\DnsProviderInterface;
 use App\Services\Registrars\ProviderRegistry;
+use App\Services\Registrars\RegistrarProviderInterface;
 use Core\Auth;
 use Core\Controller;
 
 /**
- * Integrations: each user's registrar and DNS provider accounts (Cloudflare for now). Read only at the provider.
+ * Integrations: each user's registrar and DNS provider accounts. Read only at the provider.
+ * Domains found in a registrar account are only added when the user imports them from the review list.
  */
 class IntegrationController extends Controller
 {
@@ -24,8 +31,22 @@ class IntegrationController extends Controller
 
     public function index()
     {
+        $counts = [];
+        $review = [];
         try {
             $accounts = $this->accountModel->getByUser(Auth::id());
+            try {
+                $registrarDomains = new RegistrarDomain();
+                $counts = $registrarDomains->countsForUser(Auth::id());
+                foreach ($accounts as $account) {
+                    $review[(int)$account['id']] = [
+                        'waiting' => $registrarDomains->getUnlinked((int)$account['id']),
+                        'dismissed' => $registrarDomains->getUnlinked((int)$account['id'], true),
+                    ];
+                }
+            } catch (\PDOException $e) {
+                // registrar_domains missing until the update's migration has run
+            }
         } catch (\PDOException $e) {
             // Tables missing until the update's migration has run
             $accounts = null;
@@ -33,12 +54,39 @@ class IntegrationController extends Controller
 
         $providers = [];
         foreach (ProviderRegistry::all() as $key => $class) {
-            $providers[$key] = ['label' => $class::label(), 'fields' => $class::credentialFields()];
+            $providers[$key] = [
+                'label' => $class::label(),
+                'fields' => $class::credentialFields(),
+                'dns' => ProviderRegistry::supports($key, DnsProviderInterface::class),
+                'registrar' => ProviderRegistry::supports($key, RegistrarProviderInterface::class),
+            ];
+        }
+
+        // Settings that aren't secret (Cloudflare account id) are shown in the edit form; secrets never are
+        foreach ($accounts ?? [] as $i => $account) {
+            $full = $this->accountModel->findForUser((int)$account['id'], Auth::id());
+            try {
+                $saved = $full ? $this->accountModel->credentials($full) : [];
+            } catch (\Throwable $e) {
+                $saved = []; // saved with another APP_ENCRYPTION_KEY: the page must still open
+            }
+            $visible = [];
+            foreach ($providers[$account['provider']]['fields'] ?? [] as $name => $field) {
+                if ($field['type'] === 'text') {
+                    $visible[$name] = (string)($saved[$name] ?? '');
+                }
+            }
+            $accounts[$i]['visible_credentials'] = $visible;
+            $accounts[$i]['reads_domains'] = !empty($providers[$account['provider']]['registrar'])
+                && ($account['provider'] !== 'cloudflare' || trim((string)($saved['account_id'] ?? '')) !== '');
         }
 
         $this->view('integrations/index', [
             'accounts' => $accounts,
             'providers' => $providers,
+            'counts' => $counts,
+            'review' => $review,
+            'groups' => $this->userGroups(),
             'graceMinutes' => ProviderDnsSync::DRIFT_GRACE_MINUTES,
             'title' => 'Integrations',
         ]);
@@ -78,8 +126,8 @@ class IntegrationController extends Controller
             'entity_id' => $id,
         ]);
 
-        // Reading every zone can take a minute on big accounts, so that waits for Sync now or the next DNS check
-        $_SESSION['success'] = 'Account connected. Click Sync now to read its zones, or they are read with the next DNS check.';
+        // Reading a big account can take a minute, so that waits for Sync now or the next scheduled check
+        $_SESSION['success'] = 'Account connected. Click Sync now to read it, or it is read with the next scheduled check. Domains found there are never added on their own: you choose which ones to add.';
         $this->redirect('/integrations');
     }
 
@@ -93,16 +141,17 @@ class IntegrationController extends Controller
             $this->fail('Give the account a name of up to 100 characters');
         }
 
-        // Blank credential fields keep the saved ones
+        // Blank secret fields keep the saved ones
         $saved = $this->accountModel->credentials($account);
         $creds = $this->credentialsFromPost($account['provider'], $saved);
         if (is_string($creds)) {
             $this->fail($creds);
         }
-        if ($creds !== $saved) {
+        $credsChanged = array_filter($creds, 'strlen') != array_filter($saved, 'strlen');
+        if ($credsChanged) {
             $test = ProviderRegistry::make($account['provider'])->testConnection($creds);
             if ($test !== true) {
-                $this->fail('Could not connect with the new credentials: ' . $test);
+                $this->fail('Could not connect with the new settings: ' . $test);
             }
             $this->accountModel->updateCredentials((int)$account['id'], $creds);
         }
@@ -112,7 +161,15 @@ class IntegrationController extends Controller
             'is_active' => !empty($_POST['is_active']) ? 1 : 0,
         ]);
 
-        AuditLog::record('integration.updated', 'Updated integration "' . $label . '"' . ($creds !== $saved ? ' (new credentials)' : ''), [
+        if (empty($_POST['is_active'])) {
+            try {
+                (new RegistrarSync())->releaseStaleDates((int)$account['id']);
+            } catch (\PDOException $e) {
+                // Registrar columns missing until the update's migration has run
+            }
+        }
+
+        AuditLog::record('integration.updated', 'Updated integration "' . $label . '"' . ($credsChanged ? ' (new credentials)' : ''), [
             'entity_type' => 'integration',
             'entity_id' => (int)$account['id'],
         ]);
@@ -136,7 +193,7 @@ class IntegrationController extends Controller
             $started = CommandRunner::spawnPhp(
                 realpath(__DIR__ . '/../../cron/sync_dns_provider.php'),
                 ['--account=' . (int)$account['id']],
-                'Sync DNS provider: ' . $account['label'],
+                'Sync provider account: ' . $account['label'],
                 'integrations'
             );
             if ($started) {
@@ -146,8 +203,11 @@ class IntegrationController extends Controller
             $this->accountModel->update((int)$account['id'], ['last_status' => $account['last_status']]);
         }
 
-        $summary = $this->runSync($account);
-        $_SESSION[$summary['error'] ? 'error' : 'success'] = $this->describe($summary);
+        @set_time_limit(300);
+        $registrar = (new RegistrarSync())->syncAccount($account);
+        $dns = (new ProviderDnsSync())->syncAccount($account);
+        $error = $registrar['error'] ?? $dns['error'];
+        $_SESSION[$error ? 'error' : 'success'] = self::describe($account, $registrar, $dns);
         $this->redirect('/integrations');
     }
 
@@ -168,34 +228,132 @@ class IntegrationController extends Controller
         $this->verifyCsrf('/integrations');
         $account = $this->ownAccount($params);
 
+        try {
+            (new RegistrarSync())->forgetAccount((int)$account['id']);
+        } catch (\PDOException $e) {
+            // Registrar columns missing until the update's migration has run
+        }
         $this->accountModel->delete((int)$account['id']);
         AuditLog::record('integration.deleted', 'Removed integration "' . $account['label'] . '"', [
             'entity_type' => 'integration',
             'entity_id' => (int)$account['id'],
         ]);
-        $_SESSION['success'] = 'Integration removed. Its saved zones were deleted too.';
+        $_SESSION['success'] = 'Integration removed. Its saved zones and domain details were deleted too; your domains stay and use WHOIS dates again.';
         $this->redirect('/integrations');
     }
 
-    private function runSync(array $account): array
+    /**
+     * Add the domains ticked on the review list
+     */
+    public function import($params = [])
     {
-        @set_time_limit(300);
-        return (new ProviderDnsSync())->syncAccount($account);
+        $this->verifyCsrf('/integrations');
+        $account = $this->ownAccount($params);
+
+        $rows = (new RegistrarDomain())->findUnlinked((int)$account['id'], (array)($_POST['ids'] ?? []));
+        if (!$rows) {
+            $this->fail('Tick the domains to add first');
+        }
+
+        $groupId = !empty($_POST['notification_group_id']) ? (int)$_POST['notification_group_id'] : null;
+        if ($groupId !== null && !in_array($groupId, array_map(fn($g) => (int)$g['id'], $this->userGroups()), true)) {
+            $this->fail('Choose one of your notification groups');
+        }
+
+        $done = (new RegistrarSync())->import($account, $rows, Auth::id(), $groupId);
+        $added = count($done['added']);
+        $linked = count($done['linked']);
+
+        if ($added + $linked > 0) {
+            AuditLog::record('domain.imported', "Added {$added} domain(s) from integration \"{$account['label']}\"" . ($linked ? ", linked {$linked} already monitored" : ''), [
+                'entity_type' => 'integration',
+                'entity_id' => (int)$account['id'],
+            ]);
+        }
+
+        $parts = [];
+        if ($added) {
+            $parts[] = "Added {$added} domain(s). WHOIS, DNS and SSL details follow with the next scheduled checks.";
+        }
+        if ($linked) {
+            $parts[] = "{$linked} were already monitored and are now linked.";
+        }
+        foreach ($done['failed'] as $name => $reason) {
+            $parts[] = "{$name}: {$reason}.";
+        }
+        $_SESSION[$added + $linked > 0 ? 'success' : 'error'] = implode(' ', $parts);
+        $this->redirect('/integrations');
     }
 
-    private function describe(array $summary): string
+    public function dismiss($params = [])
     {
-        if ($summary['error']) {
-            return 'Sync problem: ' . $summary['error'];
+        $this->setDismissed($params, true);
+    }
+
+    public function restore($params = [])
+    {
+        $this->setDismissed($params, false);
+    }
+
+    private function setDismissed(array $params, bool $dismissed): never
+    {
+        $this->verifyCsrf('/integrations');
+        $account = $this->ownAccount($params);
+
+        $count = (new RegistrarDomain())->setDismissed((int)$account['id'], (array)($_POST['ids'] ?? []), $dismissed);
+        if ($count === 0) {
+            $this->fail('Tick the domains first');
         }
-        $text = "Found {$summary['zones']} zone(s), {$summary['linked']} matched to your domains.";
-        if ($summary['mismatched'] > 0) {
-            $text .= " {$summary['mismatched']} differ from public DNS (see each domain's DNS tab).";
+        $_SESSION['success'] = $dismissed
+            ? "Dismissed {$count} domain(s). They stay hidden on later syncs; use Show dismissed to bring them back."
+            : "{$count} domain(s) back on the list to review.";
+        $this->redirect('/integrations');
+    }
+
+    /**
+     * Flash message for a finished sync (also used by the background sync's log line)
+     */
+    public static function describe(array $account, array $registrar, array $dns): string
+    {
+        $parts = [];
+        if ($registrar['error'] ?? null) {
+            $parts[] = 'Domains: ' . $registrar['error'];
+        } elseif (!empty($registrar['supported'])) {
+            $text = "Found {$registrar['found']} domain(s), {$registrar['linked']} already monitored";
+            if ($registrar['updated'] > 0) {
+                $text .= " ({$registrar['updated']} updated from the registrar)";
+            }
+            $text .= '.';
+            if ($registrar['waiting'] > 0) {
+                $text .= " {$registrar['waiting']} not monitored yet, review them below.";
+            }
+            $parts[] = $text;
         }
-        if ($summary['unused'] > 0) {
-            $text .= " {$summary['unused']} not in use (the domain's nameservers are elsewhere), so not compared.";
+
+        if ($dns['error'] ?? null) {
+            $parts[] = 'Zones: ' . $dns['error'];
+        } elseif (ProviderRegistry::supports($account['provider'], DnsProviderInterface::class)) {
+            $text = "Found {$dns['zones']} zone(s), {$dns['linked']} matched to your domains.";
+            if ($dns['mismatched'] > 0) {
+                $text .= " {$dns['mismatched']} differ from public DNS (see each domain's DNS tab).";
+            }
+            if ($dns['unused'] > 0) {
+                $text .= " {$dns['unused']} not in use (the domain's nameservers are elsewhere), so not compared.";
+            }
+            $parts[] = $text;
         }
-        return $text;
+
+        return implode(' ', $parts) ?: 'Sync finished.';
+    }
+
+    /**
+     * Notification groups the user may put domains in
+     */
+    private function userGroups(): array
+    {
+        $groupModel = new NotificationGroup();
+        $isolated = (new Setting())->getValue('user_isolation_mode', 'shared') === 'isolated';
+        return $isolated ? $groupModel->getAllWithChannelCount(Auth::id()) : $groupModel->getAllWithChannelCount();
     }
 
     /**
@@ -207,7 +365,8 @@ class IntegrationController extends Controller
         $creds = [];
         foreach ($class::credentialFields() as $name => $field) {
             $value = trim((string)($_POST['credentials'][$name] ?? ''));
-            if ($value === '') {
+            // A blank secret keeps the saved one; a blank text field (shown with its value) clears it
+            if ($value === '' && $field['type'] !== 'text') {
                 $value = (string)($saved[$name] ?? '');
             }
             if ($value === '' && !empty($field['required'])) {

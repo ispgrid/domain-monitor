@@ -65,6 +65,7 @@ A modern PHP MVC application for monitoring domain expiration dates and sending 
 - 🔌 **Read-only API** - Domains, SSL certificates and counts as JSON for dashboards and scripts, with per-user tokens ([details](#-api))
 - 🕘 **DNS History** - Every record added, removed or changed, kept for a year, on the domain's DNS tab
 - ☁️ **Cloudflare DNS** - Compare your Cloudflare zones with public DNS and get alerted when they drift apart ([details](#-cloudflare-dns))
+- 🏷️ **Registrar Accounts** - Read expiry dates and auto-renew straight from Spaceship, Hostinger and Cloudflare Registrar, and pick which of the account's other domains to add ([details](#-registrar-accounts))
 - 🧩 **Your Columns** - Pick which columns the domain list shows
 - 🛡️ **Transfer and Hijack Alerts** - Get alerted when a domain's registrar changes, its transfer lock is removed or its WHOIS nameservers change (**Settings → Monitoring**)
 - 💓 **Health Check** - `/health` for uptime monitors such as Uptime Kuma: 200 when the app and database are up, 503 when the database is down
@@ -719,6 +720,27 @@ The **Records** view also uses the zone: every name in it is looked up by each D
 Zones are read again after every DNS check (`cron/check_dns.php`, no extra cron job needed), with **Sync now** on the account and with **Re-check now** on the domain. When the zone and public DNS still differ after 60 minutes, the domain's notification group gets one alert per difference (switch it off with the group's DNS alerts), and the person who connected the account gets an in-app notification.
 
 The token is stored encrypted with `APP_ENCRYPTION_KEY` and never shown again. Each user sees only their own accounts. In isolated mode an account links only to its owner's domains.
+
+To also read the domains you registered at Cloudflare Registrar, fill in the **Account ID** of the Cloudflare account and give the token the account's Registrar read permission (see **Registrar Accounts** below).
+
+## 🏷️ Registrar Accounts
+
+Domain Monitor can read the domain list of your registrar accounts: expiry date, auto-renew, transfer lock and privacy. It only reads, it never renews, changes or transfers anything.
+
+| Registrar | What to create | Reads |
+|---|---|---|
+| Spaceship | **Account → API Manager**: a key with only the `domains:read` permission (key and secret) | Expiry, auto-renew, lock, privacy, nameservers |
+| Hostinger | **hPanel → Profile → API**: a token. Hostinger tokens can do everything in your account, so set an expiry date on it | Expiry and status (Hostinger's API doesn't link auto-renew to a domain) |
+| Cloudflare Registrar | The Cloudflare token from **Cloudflare DNS** above plus the account's Registrar read permission, and the **Account ID** | Expiry, auto-renew, lock, privacy |
+
+1. Go to **Integrations**, choose the registrar, name the account, paste the credentials and click **Test and connect**.
+2. Click **Sync now** (or wait for the next daily domain check, `cron/check_domains.php`, which reads every account first; no extra cron job needed).
+3. Domains you already monitor are linked by name. Their expiry date now comes from the registrar and wins over WHOIS and over a date entered by hand; WHOIS still runs for status, nameservers and the transfer and hijack alerts. The domain shows a **Registrar** mark next to the expiry date, and its overview shows the account, auto-renew, lock and privacy.
+4. Domains in the account that you don't monitor yet are **never added on their own**. They wait in a list under the account: tick the ones you want, pick a notification group and click **Add selected**, or **Dismiss selected** for the ones you don't want to see again (**Show dismissed** brings them back). When a sync finds new ones you get an in-app notification.
+
+When the registrar's date moves later, the usual **Domain Renewed** alert goes out (if it is switched on under **Settings → Monitoring**). A domain that leaves the account (transferred away) is unlinked and goes back to WHOIS dates. The same happens to the dates when an account is paused, or can't be read for 3 days (an expired token, for example), until it syncs again. Removing the integration unlinks its domains; the domains themselves stay.
+
+Credentials are stored encrypted with `APP_ENCRYPTION_KEY` and never shown again. Each user sees only their own accounts, and in isolated mode an account links only to its owner's domains. The API's domain data has `expiration_source` (`registrar`, `whois` or `manual`) and `auto_renew`.
 
 ## 📁 Project Structure
 

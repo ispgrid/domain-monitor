@@ -3,10 +3,11 @@
 namespace App\Services\Registrars;
 
 /**
- * Cloudflare: reads zones and DNS records with an API token (Zone Read + DNS Read). Only GET requests.
+ * Cloudflare: reads zones and DNS records with an API token (Zone Read + DNS Read), and Cloudflare Registrar domains
+ * when an account id is saved (Registrar Read). Only GET requests.
  * https://developers.cloudflare.com/api/
  */
-class CloudflareProvider implements ProviderInterface, DnsProviderInterface
+class CloudflareProvider implements ProviderInterface, DnsProviderInterface, RegistrarProviderInterface
 {
     public const API_BASE = 'https://api.cloudflare.com/client/v4';
 
@@ -38,6 +39,12 @@ class CloudflareProvider implements ProviderInterface, DnsProviderInterface
                 'help' => 'Create a Custom Token in Cloudflare (My Profile → API Tokens) with Zone → Zone → Read and Zone → DNS → Read. Read permissions are enough.',
                 'required' => true,
             ],
+            'account_id' => [
+                'label' => 'Account ID (optional)',
+                'type' => 'text',
+                'help' => 'Fill in to also read the domains you registered at Cloudflare Registrar (expiry, auto-renew, lock). The token then also needs the account\'s Registrar read permission (an Account permission in the token editor). The account id is shown on the account\'s home page in the dashboard.',
+                'required' => false,
+            ],
         ];
     }
 
@@ -45,6 +52,14 @@ class CloudflareProvider implements ProviderInterface, DnsProviderInterface
     {
         try {
             $this->get($creds, '/zones', ['per_page' => 5]);
+            $accountId = $this->accountId($creds);
+            if ($accountId !== null) {
+                try {
+                    $this->get($creds, "/accounts/{$accountId}/registrar/registrations", ['per_page' => 1]);
+                } catch (ProviderException $e) {
+                    return 'zones work, but the registrar domains could not be read (check the account id, and that the token has Registrar Read): ' . $e->getMessage();
+                }
+            }
             return true;
         } catch (ProviderException $e) {
             return $e->getMessage();
@@ -114,6 +129,62 @@ class CloudflareProvider implements ProviderInterface, DnsProviderInterface
 
         ksort($grouped);
         return $grouped;
+    }
+
+    public function listDomains(array $creds): ?array
+    {
+        $accountId = $this->accountId($creds);
+        if ($accountId === null) {
+            return null;
+        }
+
+        $rows = [];
+        $cursor = '';
+        for ($page = 0; $page < 500; $page++) {
+            $query = ['per_page' => 50] + ($cursor !== '' ? ['cursor' => $cursor] : []);
+            $body = $this->get($creds, "/accounts/{$accountId}/registrar/registrations", $query);
+            foreach ((array)($body['result'] ?? []) as $item) {
+                $row = is_array($item) ? self::registrationRow($item) : null;
+                if ($row) {
+                    $rows[] = $row;
+                }
+            }
+            $next = (string)($body['result_info']['cursor'] ?? '');
+            if ($next === '' || $next === $cursor) {
+                break;
+            }
+            $cursor = $next;
+        }
+        return $rows;
+    }
+
+    /**
+     * One Cloudflare Registrar registration. Nameservers are not in it (they come from the zone).
+     */
+    public static function registrationRow(array $item): ?array
+    {
+        $privacy = isset($item['privacy_mode']) ? strtolower((string)$item['privacy_mode']) !== 'off' : null;
+        return RegistrarRow::make(
+            (string)($item['domain_name'] ?? ''),
+            $item['expires_at'] ?? null,
+            $item['created_at'] ?? null,
+            isset($item['status']) ? (string)$item['status'] : null,
+            isset($item['auto_renew']) ? (bool)$item['auto_renew'] : null,
+            isset($item['locked']) ? (bool)$item['locked'] : null,
+            $privacy
+        );
+    }
+
+    private function accountId(array $creds): ?string
+    {
+        $id = strtolower(trim((string)($creds['account_id'] ?? '')));
+        if ($id === '') {
+            return null;
+        }
+        if (!preg_match('/^[a-f0-9]{32}$/', $id)) {
+            throw new ProviderException('Cloudflare: the account id should be 32 letters and digits (a-f, 0-9)');
+        }
+        return $id;
     }
 
     /**

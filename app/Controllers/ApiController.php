@@ -265,8 +265,9 @@ class ApiController extends Controller
             'expiration_date' => $domain['expiration_date'] ?: null,
             'days_left' => $daysLeft,
             'expiring_soon' => $isActive && $daysLeft !== null && $daysLeft > 0 && $daysLeft <= $threshold,
-            'expiration_source' => empty($domain['expiration_date']) ? null : (DomainHelper::isManualExpiration($domain) ? 'manual' : 'whois'),
+            'expiration_source' => DomainHelper::expirationSource($domain),
             'registrar' => $domain['registrar'] ?: null,
+            'auto_renew' => isset($domain['auto_renew']) ? (bool)$domain['auto_renew'] : null,
             'purpose' => $domain['purpose'] ?? 'own',
             'monitoring' => [
                 'enabled' => $isActive,

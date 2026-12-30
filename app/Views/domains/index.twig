@@ -408,6 +408,7 @@
                                     <div class="text-sm">
                                         <div class="font-medium text-gray-900 dark:text-white flex items-center">
                                             {{ domain.expiration_date|date('M d, Y') }}
+                                            {% if domain.isRegistrarExpiration %}<span class="ml-1 inline-flex items-center px-1 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-500/10 text-blue-800 dark:text-blue-400" title="Expiry date from the registrar account"><i class="fas fa-plug" style="font-size: 8px;"></i></span>{% endif %}
                                             {% if domain.isManualExpiration %}
                                                 <span class="ml-1 inline-flex items-center px-1 py-0.5 rounded text-xs font-medium bg-amber-100 dark:bg-amber-500/10 text-amber-800 dark:text-amber-400" title="Manual expiration date">
                                                     <i class="fas fa-edit" style="font-size: 8px;"></i>

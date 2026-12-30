@@ -76,10 +76,6 @@ $notificationDays = $settingModel->getNotificationDays();
 logMessage("Notification thresholds (days): " . implode(', ', $notificationDays));
 $watchedExpiredDays = $settingModel->getWatchedExpiredDays();
 
-// Get all active domains
-$domains = $domainModel->where('is_active', 1);
-logMessage("Found " . count($domains) . " active domains to check");
-
 $stats = [
     'checked' => 0,
     'updated' => 0,
@@ -95,6 +91,42 @@ $stats = [
     'status_notifications_sent' => 0,
     'renewals' => 0
 ];
+
+// Registrar accounts first, so the checks below use their expiry dates
+try {
+    $registrarAccounts = array_filter(
+        (new \App\Models\RegistrarAccount())->getActive(),
+        fn($account) => \App\Services\Registrars\ProviderRegistry::supports($account['provider'], \App\Services\Registrars\RegistrarProviderInterface::class)
+    );
+    if (!empty($registrarAccounts)) {
+        logMessage("Syncing " . count($registrarAccounts) . " registrar account(s)");
+        $registrarSync = new \App\Services\RegistrarSync();
+        foreach ($registrarAccounts as $account) {
+            $result = $registrarSync->syncAccount($account, 'logMessage');
+            if (!$result['supported'] && !$result['error']) {
+                continue;
+            }
+            logMessage("  {$account['label']}: {$result['found']} domain(s), {$result['linked']} linked, {$result['updated']} updated, {$result['waiting']} waiting for review"
+                . ($result['error'] ? " ✗ {$result['error']}" : ''));
+            $stats['renewals'] += $result['renewed'];
+            if ($result['error']) {
+                $stats['errors']++;
+            }
+        }
+    }
+    // Paused accounts and ones that can't be read any more: their old dates must not win over WHOIS
+    $stale = (new \App\Services\RegistrarSync())->releaseStaleDates(null, 'logMessage');
+    if ($stale['released'] > 0) {
+        logMessage("  {$stale['released']} domain(s) back to WHOIS dates: registrar account paused or not read for " . \App\Services\RegistrarSync::STALE_DAYS . " days");
+        $stats['renewals'] += $stale['renewed'];
+    }
+} catch (\PDOException $e) {
+    // Tables missing until the update's migration has run
+}
+
+// Get all active domains
+$domains = $domainModel->where('is_active', 1);
+logMessage("Found " . count($domains) . " active domains to check");
 
 // Get notification status triggers from settings
 $statusTriggers = $settingModel->getNotificationStatusTriggers();
@@ -155,9 +187,9 @@ foreach ($domains as $domain) {
             continue;
         }
 
-        // IMPORTANT: Use WHOIS expiration date if available, otherwise preserve existing expiration date
-        // This handles TLDs like .nl that don't provide expiration dates via RDAP
-        $expirationDate = $whoisData['expiration_date'] ?? $domain['expiration_date'];
+        // Registrar account date first, then WHOIS, then the saved date (TLDs like .nl give no expiry via RDAP)
+        $expirationDate = \App\Helpers\DomainHelper::effectiveExpiration($domain, $whoisData);
+        $savedDate = \App\Helpers\DomainHelper::registrarExpiration($domain) === null && empty($whoisData['expiration_date']);
         
         // Update domain information
         $status = $whoisService->getDomainStatus($expirationDate, $whoisData['status'] ?? [], $whoisData);
@@ -178,7 +210,7 @@ foreach ($domains as $domain) {
         // Detect status change
         $oldStatus = $domain['status'];
         logMessage("  ✓ Updated WHOIS data for $domainName");
-        logMessage("    Expiration: " . ($whoisData['expiration_date'] ?? 'N/A') . ", Status: $status" . ($oldStatus !== $status ? " (was: $oldStatus)" : ""));
+        logMessage("    Expiration: " . ($whoisData['expiration_date'] ?? 'N/A') . (\App\Helpers\DomainHelper::registrarExpiration($domain) !== null ? " (registrar account: {$expirationDate}, used)" : '') . ", Status: $status" . ($oldStatus !== $status ? " (was: $oldStatus)" : ""));
 
         // Registrar, transfer lock or nameservers changed: possible transfer or hijack
         \App\Services\OwnershipAlerts::check($domain, $whoisData, $status, 'logMessage');
@@ -229,7 +261,7 @@ foreach ($domains as $domain) {
             logMessage("  📢 Status notification triggered: $statusNotificationType");
             
             $domainData = $domainModel->find($domain['id']);
-            $savedDateExpired = $statusNotificationType === 'domain_expired_status' && empty($whoisData['expiration_date']);
+            $savedDateExpired = $statusNotificationType === 'domain_expired_status' && $savedDate;
             if ($savedDateExpired) {
                 $domainData['expiry_note'] = NotificationService::SAVED_DATE_NOTE;
             }
@@ -359,7 +391,7 @@ foreach ($domains as $domain) {
         }
 
         // Expiry reminders; the saved date (entered by hand) counts when the registry gives none
-        notifyExpiry($domain, $expirationDate, empty($whoisData['expiration_date']), $statusNotificationType);
+        notifyExpiry($domain, $expirationDate, $savedDate, $statusNotificationType);
 
     } catch (Exception $e) {
         logMessage("  ✗ Error processing $domainName: " . $e->getMessage());
@@ -464,7 +496,7 @@ if (!empty($retryQueue)) {
                     logMessage("    ✓ Retry successful for $domainName");
                     $stats['retry_succeeded']++;
                     
-                    $expirationDate = $whoisData['expiration_date'] ?? $domain['expiration_date'];
+                    $expirationDate = \App\Helpers\DomainHelper::effectiveExpiration($domain, $whoisData);
                     $status = $whoisService->getDomainStatus($expirationDate, $whoisData['status'] ?? [], $whoisData);
                     
                     $domainModel->update($domain['id'], [
@@ -485,7 +517,7 @@ if (!empty($retryQueue)) {
 
                     \App\Services\OwnershipAlerts::check($domain, $whoisData, $status, 'logMessage');
                     
-                    notifyExpiry($domain, $expirationDate, empty($whoisData['expiration_date']));
+                    notifyExpiry($domain, $expirationDate, \App\Helpers\DomainHelper::registrarExpiration($domain) === null && empty($whoisData['expiration_date']));
 
                     // Delay between successful retries
                     usleep(1000000); // 1 second delay
@@ -684,80 +716,15 @@ exit(0);
  */
 function notifyIfRenewed(array $domain, ?string $newExpiration): void
 {
-    global $statusTriggers, $domainModel, $channelModel, $logModel, $groupModel, $userModel, $settingModel, $notificationService, $stats;
+    global $stats;
 
-    $oldExpiration = $domain['expiration_date'] ?? null;
-    if (!in_array('renewed', $statusTriggers) || empty($oldExpiration) || empty($newExpiration)) {
-        return;
+    $result = \App\Services\RenewalAlerts::check($domain, $newExpiration, 'logMessage');
+    if ($result['renewed']) {
+        $stats['renewals']++;
     }
-
-    // A hand-entered date replaced by the registry's first real date is not a renewal
-    if (\App\Helpers\DomainHelper::isManualExpiration($domain)) {
-        return;
-    }
-
-    // At least a day later, so a registry changing only the time does not count
-    if (strtotime($newExpiration) - strtotime($oldExpiration) < 86400) {
-        return;
-    }
-
-    $domainName = $domain['domain_name'];
-    logMessage("  🔄 Renewed: expiration $oldExpiration → $newExpiration");
-    $stats['renewals']++;
-
-    if (!$groupModel->allowsDomainAlert($domain, 'status')) {
-        logMessage("  → Status alerts are off for this domain");
-        return;
-    }
-
-    $domainData = $domainModel->find($domain['id']);
-
-    if (!empty($domain['notification_group_id'])) {
-        $channels = $channelModel->getActiveByGroupId($domain['notification_group_id']);
-
-        foreach ($channels ? $notificationService->sendDomainRenewedAlert($domainData, $channels, $oldExpiration) : [] as $result) {
-            $success = $result['success'];
-            logMessage($success ? "    ✓ Sent to {$result['channel']}" : "    ✗ Failed to send to {$result['channel']}");
-            if ($success) {
-                $stats['status_notifications_sent']++;
-                $stats['notifications_sent']++;
-            }
-
-            $logModel->log(
-                $domain['id'],
-                'domain_renewed',
-                $result['channel'],
-                "Domain $domainName renewed until $newExpiration",
-                $success,
-                $success ? null : "Failed to send notification"
-            );
-        }
-    }
-
-    $usersToNotify = [];
-    if ($settingModel->getValue('user_isolation_mode', 'shared') === 'isolated') {
-        $userId = $domainData['user_id'] ?? null;
-        if (!$userId && !empty($domain['notification_group_id'])) {
-            $group = $groupModel->find($domain['notification_group_id']);
-            $userId = $group['user_id'] ?? null;
-        }
-        if ($userId) {
-            $usersToNotify[] = $userId;
-        }
-    } else {
-        foreach ($userModel->where('is_active', 1) as $user) {
-            $usersToNotify[] = $user['id'];
-        }
-    }
-
-    foreach ($usersToNotify as $userId) {
-        try {
-            $notificationService->notifyDomainRenewed($userId, $domainName, $domain['id'], $newExpiration);
-            $stats['in_app_notifications_created']++;
-        } catch (Exception $e) {
-            logMessage("  ⚠ Failed to create renewal notification for user $userId: " . $e->getMessage());
-        }
-    }
+    $stats['status_notifications_sent'] += $result['sent'];
+    $stats['notifications_sent'] += $result['sent'];
+    $stats['in_app_notifications_created'] += $result['in_app'];
 }
 
 /**

@@ -200,6 +200,9 @@ $router->post('/integrations', [IntegrationController::class, 'add']);
 $router->post('/integrations/{id}/update', [IntegrationController::class, 'update']);
 $router->post('/integrations/{id}/sync', [IntegrationController::class, 'sync']);
 $router->post('/integrations/{id}/delete', [IntegrationController::class, 'delete']);
+$router->post('/integrations/{id}/import', [IntegrationController::class, 'import']);
+$router->post('/integrations/{id}/dismiss', [IntegrationController::class, 'dismiss']);
+$router->post('/integrations/{id}/restore', [IntegrationController::class, 'restore']);
 
 // API tokens
 $router->post('/profile/api-tokens', [ProfileController::class, 'createApiToken']);

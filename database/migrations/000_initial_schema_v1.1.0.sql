@@ -207,6 +207,9 @@ CREATE TABLE IF NOT EXISTS domains (
     notify_dns TINYINT(1) NULL DEFAULT NULL,
     notify_ssl TINYINT(1) NULL DEFAULT NULL,
     user_id INT NULL,
+    registrar_account_id INT NULL,
+    registrar_expiration_date DATE NULL COMMENT 'From the registrar account, wins over WHOIS',
+    auto_renew TINYINT(1) NULL DEFAULT NULL COMMENT 'From the registrar account, NULL = unknown',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (notification_group_id) REFERENCES notification_groups(id) ON DELETE SET NULL,
@@ -458,10 +461,37 @@ CREATE TABLE IF NOT EXISTS registrar_accounts (
     last_sync_at DATETIME NULL,
     last_status VARCHAR(10) NULL COMMENT 'ok or error',
     last_error TEXT NULL,
+    domains_synced_at DATETIME NULL,
+    domains_error TEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     INDEX idx_registrar_accounts_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Domains linked to the registrar account they were found in
+ALTER TABLE domains ADD CONSTRAINT fk_domains_registrar_account FOREIGN KEY (registrar_account_id) REFERENCES registrar_accounts(id) ON DELETE SET NULL;
+
+-- Every domain a registrar account holds. domain_id NULL and dismissed 0 = waiting for review on the Integrations page
+CREATE TABLE IF NOT EXISTS registrar_domains (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    account_id INT NOT NULL,
+    domain_name VARCHAR(255) NOT NULL COMMENT 'ASCII (punycode), lower case',
+    domain_id INT NULL,
+    expires_at DATE NULL,
+    registered_at DATE NULL,
+    status VARCHAR(64) NULL,
+    auto_renew TINYINT(1) NULL,
+    locked TINYINT(1) NULL,
+    privacy TINYINT(1) NULL,
+    nameservers JSON NULL,
+    dismissed TINYINT(1) NOT NULL DEFAULT 0,
+    first_seen_at DATETIME NOT NULL,
+    last_seen_at DATETIME NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES registrar_accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (domain_id) REFERENCES domains(id) ON DELETE SET NULL,
+    UNIQUE KEY uniq_registrar_domain (account_id, domain_name),
+    INDEX idx_registrar_domains_domain (domain_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- A domain's zone at a DNS provider, its records and how they compare with public DNS
@@ -622,7 +652,7 @@ INSERT INTO settings (setting_key, setting_value, `type`, `description`) VALUES
 ('app_name', 'Domain Monitor', 'string', 'Application name'),
 ('app_url', 'http://localhost:8000', 'string', 'Application URL'),
 ('app_timezone', 'UTC', 'string', 'Application timezone'),
-('app_version', '1.10.0','string', 'Application version number'),
+('app_version', '1.11.0','string', 'Application version number'),
 
 -- Email settings
 ('mail_host', 'smtp.mailtrap.io', 'string', 'SMTP server host'),

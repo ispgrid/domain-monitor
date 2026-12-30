@@ -27,12 +27,31 @@
                         </a>
                     </div>
                     {% endif %}
+                    {% if registrarLink is defined and registrarLink %}
+                    <div class="flex justify-between">
+                        <span class="text-gray-500 dark:text-slate-400">Registrar account:</span>
+                        <a href="/integrations" class="text-blue-600 dark:text-blue-400 hover:underline font-medium" title="Read {{ registrarLink.domains_synced_at ? registrarLink.domains_synced_at|date('M d, Y H:i') : 'never' }}"><i class="fas fa-plug mr-1" style="font-size: 9px;"></i>{{ registrarLink.account_label }} ({{ registrarLink.provider_label }})</a>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-500 dark:text-slate-400">Auto-renew:</span>
+                        {% if registrarLink.auto_renew is null %}<span class="text-gray-400 dark:text-slate-500">Unknown</span>{% elseif registrarLink.auto_renew %}<span class="text-green-600 dark:text-green-400 font-medium">On</span>{% else %}<span class="text-amber-600 dark:text-amber-400 font-medium">Off</span>{% endif %}
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-500 dark:text-slate-400">Transfer lock:</span>
+                        {% if registrarLink.locked is null %}<span class="text-gray-400 dark:text-slate-500">Unknown</span>{% elseif registrarLink.locked %}<span class="text-green-600 dark:text-green-400 font-medium">Locked</span>{% else %}<span class="text-amber-600 dark:text-amber-400 font-medium">Unlocked</span>{% endif %}
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-500 dark:text-slate-400">Privacy:</span>
+                        {% if registrarLink.privacy is null %}<span class="text-gray-400 dark:text-slate-500">Unknown</span>{% elseif registrarLink.privacy %}<span class="text-green-600 dark:text-green-400 font-medium">On</span>{% else %}<span class="text-amber-600 dark:text-amber-400 font-medium">Off</span>{% endif %}
+                    </div>
+                    {% endif %}
                     <div class="flex justify-between">
                         <span class="text-gray-500 dark:text-slate-400">Expires:</span>
                         {% set expiryColor = domain.expiryColor|default('gray') %}
                         <span class="text-{{ expiryColor }}-600 dark:text-{{ expiryColor }}-400 font-semibold">
                             {% if domain.expiration_date is defined and domain.expiration_date %}
                                 {{ domain.expiration_date|date('M d, Y') }}{% if domain.daysLeft is defined and domain.daysLeft is not null %} ({{ domain.daysLeft }} days){% endif %}
+                                {% if domain.isRegistrarExpiration %}<span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-500/10 text-blue-800 dark:text-blue-400" title="From the registrar account under Integrations"><i class="fas fa-plug mr-0.5" style="font-size: 8px;"></i>Registrar</span>{% endif %}
                                 {% if domain.isManualExpiration %}
                                     <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 dark:bg-amber-500/10 text-amber-800 dark:text-amber-400">
                                         <i class="fas fa-edit mr-0.5" style="font-size: 8px;"></i>Manual

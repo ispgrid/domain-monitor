@@ -137,6 +137,7 @@ class LayoutHelper
             'system_upgrade' => 'arrow-up',
             'update_available' => 'cloud-download-alt',
             'cron_problem' => 'clock',
+            'registrar_new_domains' => 'plug',
             default => 'bell'
         };
     }
@@ -164,6 +165,7 @@ class LayoutHelper
             'system_upgrade' => 'indigo',
             'update_available' => 'blue',
             'cron_problem' => 'red',
+            'registrar_new_domains' => 'blue',
             default => 'gray'
         };
     }
