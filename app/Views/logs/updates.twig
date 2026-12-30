@@ -54,7 +54,7 @@
                     <td class="px-4 py-3 whitespace-nowrap text-gray-600 dark:text-slate-400">{{ m.duration(u.duration_ms) }}</td>
                     <td class="px-4 py-3 whitespace-nowrap">{{ m.run_status(u.status) }}</td>
                     <td class="px-4 py-3 text-gray-900 dark:text-white">{{ u.files_updated ?? '—' }}</td>
-                    <td class="px-4 py-3 whitespace-nowrap text-gray-600 dark:text-slate-400">{{ {'ran': 'Ran', 'failed': 'Failed', 'manual': 'Run by hand', 'not_needed': 'Not needed'}[u.composer_status]|default('—') }}</td>
+                    <td class="px-4 py-3 whitespace-nowrap text-gray-600 dark:text-slate-400">{{ {'ran': 'Ran', 'restored': 'Restored', 'failed': 'Failed', 'manual': 'Run by hand', 'not_needed': 'Not needed'}[u.composer_status]|default('-') }}</td>
                     <td class="px-4 py-3 whitespace-nowrap text-gray-600 dark:text-slate-400">{{ u.username ?: '—' }}</td>
                 </tr>
                 {% endfor %}

@@ -27,7 +27,7 @@
         <div><dt class="text-gray-500 dark:text-slate-400">Kind</dt><dd class="text-gray-900 dark:text-white">{{ update.update_type ? update.update_type|capitalize : '—' }}</dd></div>
         {% if update.action == 'update' %}
         <div><dt class="text-gray-500 dark:text-slate-400">Files updated</dt><dd class="text-gray-900 dark:text-white">{{ update.files_updated ?? '—' }}</dd></div>
-        <div><dt class="text-gray-500 dark:text-slate-400">Composer</dt><dd class="text-gray-900 dark:text-white">{{ {'ran': 'Ran', 'failed': 'Failed, run it by hand', 'manual': 'Not allowed here, run it by hand', 'not_needed': 'Not needed'}[update.composer_status]|default('—') }}</dd></div>
+        <div><dt class="text-gray-500 dark:text-slate-400">Composer</dt><dd class="text-gray-900 dark:text-white">{{ {'ran': 'Ran', 'restored': 'Restored', 'failed': 'Failed, run it by hand', 'manual': 'Not allowed here, run it by hand', 'not_needed': 'Not needed'}[update.composer_status]|default('-') }}</dd></div>
         {% endif %}
         {% if update.db_backup_path %}
         <div class="col-span-2"><dt class="text-gray-500 dark:text-slate-400">Database backup</dt><dd class="text-gray-900 dark:text-white font-mono text-xs break-all">{{ update.db_backup_path }}</dd></div>

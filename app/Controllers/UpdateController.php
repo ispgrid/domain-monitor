@@ -212,6 +212,9 @@ class UpdateController extends Controller
                 }
                 $_SESSION['success'] = $msg;
             }
+            if (!empty($result['composer_manual_required'])) {
+                $_SESSION['warning'] = trim(($_SESSION['warning'] ?? '') . ' The PHP libraries of the previous version could not be put back. Run "composer install --no-dev" via SSH or Terminal, as the user that owns the files.');
+            }
         } else {
             $_SESSION['error'] = $result['error'] ?? 'Rollback failed';
         }

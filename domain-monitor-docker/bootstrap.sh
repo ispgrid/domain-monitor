@@ -135,6 +135,13 @@ for d in logs storage cache tmp runtime; do
   fi
 done
 
+# Database backups hold password hashes and channel credentials: readable by the app only
+if [ -d "$APP_DIR/backups" ]; then
+  chown -R ${WWW_UID}:${WWW_GID} "$APP_DIR/backups"
+  find "$APP_DIR/backups" -type d -exec chmod 700 {} +
+  find "$APP_DIR/backups" -type f -exec chmod 600 {} +
+fi
+
 # Create and set permissions for avatar uploads directory
 UPLOADS_DIR="$APP_DIR/public/assets/uploads/avatars"
 if [ ! -d "$UPLOADS_DIR" ]; then

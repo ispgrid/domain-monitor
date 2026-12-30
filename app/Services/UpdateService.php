@@ -24,6 +24,9 @@ class UpdateService
         'node_modules',
     ];
 
+    // Entry in the backup zip that lists the files the update added
+    private const ADDED_FILES_ENTRY = '.added-by-update.json';
+
     private Setting $settingModel;
     private Logger $logger;
     private Client $httpClient;
@@ -258,6 +261,9 @@ class UpdateService
             // Step 5d: Check if composer dependencies changed (before we overwrite root)
             $composerChanged = $this->checkComposerChanged($stagingDir);
 
+            // Step 5e: Add what this update replaces, adds or deletes to the backup, for the rollback
+            $this->completeBackup($backupPath, $stagingDir, $composerChanged);
+
             // Step 6: Copy files (respecting protected paths)
             $this->logger->info('Applying update files');
             $filesUpdated = $this->applyFiles($stagingDir);
@@ -317,6 +323,7 @@ class UpdateService
                 $this->logger->info('Attempting rollback');
                 try {
                     $this->restoreBackup($result['backup_path']);
+                    $this->clearTemplateCache();
                     $result['errors'][] = 'Update failed but rollback was successful';
                 } catch (\Exception $rollbackError) {
                     $result['errors'][] = 'Rollback also failed: ' . $rollbackError->getMessage();
@@ -369,16 +376,29 @@ class UpdateService
                 $this->logger->info('No database backup found, restoring files only');
             }
 
-            // Restore files
+            // Loaded now: the files of these classes are about to be replaced by older ones
+            foreach ([CommandRunner::class, \App\Helpers\LogMasker::class, \App\Models\CommandRun::class] as $class) {
+                class_exists($class);
+            }
+
+            // Restore files, then the libraries they were made for
+            $newLock = $this->rootPath . '/composer.lock';
+            $lockBefore = is_file($newLock) ? md5_file($newLock) : null;
             $this->restoreBackup($backupPath);
             $this->clearTemplateCache();
+            $libraries = $this->restoreLibraries($backupPath, $lockBefore);
             $this->logger->endOperation('Rollback', ['success' => true]);
 
             UpdateHistory::finish($historyId, 'success', [
+                'composer_status' => $libraries,
                 'details' => ['db_restored' => $dbRestored ?? null],
             ], $start);
 
-            return ['success' => true, 'db_restored' => isset($dbRestored) ? $dbRestored : null];
+            return [
+                'success' => true,
+                'db_restored' => isset($dbRestored) ? $dbRestored : null,
+                'composer_manual_required' => $libraries === 'manual',
+            ];
         } catch (\Exception $e) {
             $this->logger->error('Rollback failed', ['error' => $e->getMessage()]);
             UpdateHistory::finish($historyId, 'failed', ['error_message' => $e->getMessage()], $start);
@@ -823,17 +843,20 @@ class UpdateService
             $targetPath = $this->rootPath . '/' . $relativePath;
 
             if ($item->isDir()) {
-                if (!is_dir($targetPath)) {
-                    mkdir($targetPath, 0755, true);
+                if (!is_dir($targetPath) && !@mkdir($targetPath, 0755, true)) {
+                    throw new \RuntimeException("Could not create directory: $relativePath");
                 }
             } else {
                 // Ensure parent directory exists
                 $parentDir = dirname($targetPath);
-                if (!is_dir($parentDir)) {
-                    mkdir($parentDir, 0755, true);
+                if (!is_dir($parentDir) && !@mkdir($parentDir, 0755, true)) {
+                    throw new \RuntimeException("Could not create directory: " . dirname($relativePath));
                 }
 
-                copy($item->getPathname(), $targetPath);
+                // An exception, unlike a warning, makes applyUpdate() put the old files back
+                if (!@copy($item->getPathname(), $targetPath)) {
+                    throw new \RuntimeException("Could not write file: $relativePath");
+                }
                 $count++;
             }
         }
@@ -1034,10 +1057,46 @@ class UpdateService
      */
     private function createDatabaseBackup(): array
     {
-        $backupDir = $this->rootPath . '/backups';
-        if (!is_dir($backupDir)) {
-            mkdir($backupDir, 0775, true);
+        // Everything written here is private from the start, also what mysqldump writes
+        $umask = umask(0077);
+        try {
+            return $this->dumpDatabase($this->backupDir());
+        } finally {
+            umask($umask);
         }
+    }
+
+    /**
+     * The backups directory, readable by its owner only
+     */
+    private function backupDir(): string
+    {
+        $dir = $this->rootPath . '/backups';
+        if (!is_dir($dir)) {
+            mkdir($dir, 0700, true);
+        }
+        self::protectBackups();
+        return $dir;
+    }
+
+    /**
+     * Keep other users of the server out of the backups: they hold password hashes, tokens and channel
+     * credentials. Does nothing for files that belong to another user, and on Windows.
+     */
+    public static function protectBackups(): void
+    {
+        $dir = dirname(__DIR__, 2) . '/backups';
+        if (!is_dir($dir) || is_link($dir)) {
+            return;
+        }
+        @chmod($dir, 0700);
+        foreach (array_merge(glob($dir . '/backup_v*') ?: [], glob($dir . '/db_backup_v*') ?: []) as $file) {
+            @chmod($file, 0600);
+        }
+    }
+
+    private function dumpDatabase(string $backupDir): array
+    {
 
         $host = $_ENV['DB_HOST'] ?? 'localhost';
         $port = $_ENV['DB_PORT'] ?? '3306';
@@ -1345,60 +1404,27 @@ class UpdateService
      */
     private function createBackup(): string
     {
-        $backupDir = $this->rootPath . '/backups';
-        if (!is_dir($backupDir)) {
-            mkdir($backupDir, 0775, true);
-        }
-        // Ensure the directory is writable
-        if (!is_writable($backupDir)) {
-            @chmod($backupDir, 0775);
-        }
-
-        // ZipArchive::close() writes a temp file; point TMPDIR to a writable location
-        // so it works on hosts where the system /tmp is not writable by the web user
-        $originalTmpDir = getenv('TMPDIR') ?: null;
-        putenv('TMPDIR=' . $backupDir);
-
         $version = $this->settingModel->getAppVersion();
         $timestamp = date('Y-m-d_His');
-        $backupFile = $backupDir . "/backup_v{$version}_{$timestamp}.zip";
+        $backupFile = $this->backupDir() . "/backup_v{$version}_{$timestamp}.zip";
 
-        $zip = new \ZipArchive();
-        if ($zip->open($backupFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
-            // Restore TMPDIR before throwing
-            if ($originalTmpDir !== null) {
-                putenv('TMPDIR=' . $originalTmpDir);
-            } else {
-                putenv('TMPDIR');
+        $created = $this->writeZip($backupFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE, function (\ZipArchive $zip): void {
+            foreach (['app', 'core', 'public', 'database', 'routes', 'cron'] as $dir) {
+                $fullDir = $this->rootPath . '/' . $dir;
+                if (is_dir($fullDir)) {
+                    $this->addDirectoryToZip($zip, $fullDir, $dir);
+                }
             }
+
+            foreach (['composer.json', 'composer.lock'] as $file) {
+                $fullFile = $this->rootPath . '/' . $file;
+                if (file_exists($fullFile)) {
+                    $zip->addFile($fullFile, $file);
+                }
+            }
+        });
+        if (!$created) {
             throw new \RuntimeException("Failed to create backup archive: $backupFile");
-        }
-
-        // Back up key application directories
-        $dirsToBackup = ['app', 'core', 'public', 'database', 'routes', 'cron'];
-        $filesToBackup = ['composer.json', 'composer.lock'];
-
-        foreach ($dirsToBackup as $dir) {
-            $fullDir = $this->rootPath . '/' . $dir;
-            if (is_dir($fullDir)) {
-                $this->addDirectoryToZip($zip, $fullDir, $dir);
-            }
-        }
-
-        foreach ($filesToBackup as $file) {
-            $fullFile = $this->rootPath . '/' . $file;
-            if (file_exists($fullFile)) {
-                $zip->addFile($fullFile, $file);
-            }
-        }
-
-        $zip->close();
-
-        // Restore original TMPDIR
-        if ($originalTmpDir !== null) {
-            putenv('TMPDIR=' . $originalTmpDir);
-        } else {
-            putenv('TMPDIR');
         }
 
         $this->logger->info('Backup created', [
@@ -1407,6 +1433,70 @@ class UpdateService
         ]);
 
         return $backupFile;
+    }
+
+    /**
+     * Add to the backup what only this update touches: other files it replaces, a list of the files it
+     * adds, and the libraries when they change. Without it a rollback still works, but leaves the added
+     * files in place and needs Composer.
+     */
+    private function completeBackup(string $backupFile, string $stagingDir, bool $withLibraries): void
+    {
+        $completed = $this->writeZip($backupFile, 0, function (\ZipArchive $zip) use ($stagingDir, $withLibraries): void {
+            $added = [];
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($stagingDir, \RecursiveDirectoryIterator::SKIP_DOTS)
+            );
+            foreach ($iterator as $item) {
+                $path = str_replace('\\', '/', substr($item->getPathname(), strlen($stagingDir) + 1));
+                if ($this->isProtected($path)) {
+                    continue;
+                }
+                $current = $this->rootPath . '/' . $path;
+                if (!file_exists($current)) {
+                    $added[] = $path;
+                } elseif ($zip->locateName($path) === false) {
+                    $zip->addFile($current, $path);
+                }
+            }
+            $zip->addFromString(self::ADDED_FILES_ENTRY, json_encode($added, JSON_UNESCAPED_SLASHES));
+
+            if ($withLibraries && is_dir($this->rootPath . '/vendor')) {
+                $this->addDirectoryToZip($zip, $this->rootPath . '/vendor', 'vendor');
+            }
+        });
+
+        if ($completed) {
+            $this->logger->info('Backup completed for rollback', ['libraries' => $withLibraries]);
+        } else {
+            $this->logger->warning('Could not add the libraries and new files to the backup; a rollback will need Composer');
+        }
+    }
+
+    /**
+     * Open a backup zip, let $fill add to it and save it, readable by the owner only
+     */
+    private function writeZip(string $file, int $flags, callable $fill): bool
+    {
+        // ZipArchive::close() writes a temp file; point TMPDIR to a writable location
+        // so it works on hosts where the system /tmp is not writable by the web user
+        $originalTmpDir = getenv('TMPDIR') ?: null;
+        putenv('TMPDIR=' . dirname($file));
+        $umask = umask(0077);
+
+        try {
+            $zip = new \ZipArchive();
+            if ($zip->open($file, $flags) !== true) {
+                return false;
+            }
+            $fill($zip);
+            $saved = @$zip->close();
+            @chmod($file, 0600);
+            return $saved;
+        } finally {
+            umask($umask);
+            putenv($originalTmpDir !== null ? 'TMPDIR=' . $originalTmpDir : 'TMPDIR');
+        }
     }
 
     /**
@@ -1449,10 +1539,117 @@ class UpdateService
             throw new \RuntimeException("Failed to open backup archive: $backupPath");
         }
 
-        $zip->extractTo($this->rootPath);
+        // Libraries are put back separately, see restoreLibraries()
+        $entries = array_values(array_filter(
+            self::zipEntries($zip),
+            fn(string $name): bool => $name !== self::ADDED_FILES_ENTRY && !str_starts_with($name, 'vendor/')
+        ));
+        if (!$zip->extractTo($this->rootPath, $entries)) {
+            $zip->close();
+            throw new \RuntimeException("Could not write all files from the backup: $backupPath");
+        }
+
+        // Backups made before 2.0.0 have no list; files added by that update stay then
+        $added = json_decode((string)$zip->getFromName(self::ADDED_FILES_ENTRY), true) ?: [];
+        $removed = 0;
+        foreach ($added as $path) {
+            if (!is_string($path) || str_contains($path, '..') || $this->isProtected($path) || $zip->locateName($path) !== false) {
+                continue;
+            }
+            $file = $this->rootPath . '/' . $path;
+            if (is_file($file) && @unlink($file)) {
+                $removed++;
+                // rmdir() only removes directories that are now empty
+                for ($dir = dirname($file); $dir !== $this->rootPath && @rmdir($dir); $dir = dirname($dir));
+            }
+        }
         $zip->close();
 
-        $this->logger->info('Backup restored', ['path' => $backupPath]);
+        $this->logger->info('Backup restored', ['path' => $backupPath, 'added_files_removed' => $removed]);
+    }
+
+    /**
+     * Put back the libraries the restored version was made for: from the backup when it has them,
+     * otherwise with Composer. Returns 'not_needed', 'restored', 'ran' or 'manual'.
+     */
+    private function restoreLibraries(string $backupPath, ?string $lockBefore): string
+    {
+        $vendor = $this->rootPath . '/vendor';
+        $installed = $vendor . '/composer/installed.json';
+        $lock = $this->rootPath . '/composer.lock';
+
+        $zip = new \ZipArchive();
+        if ($zip->open($backupPath) === true) {
+            $inBackup = $zip->getFromName('vendor/composer/installed.json');
+            if ($inBackup !== false) {
+                if (is_file($installed) && file_get_contents($installed) === $inBackup) {
+                    $zip->close();
+                    return 'not_needed';
+                }
+                $restored = $this->swapVendor($zip, $vendor);
+                $zip->close();
+                if ($restored) {
+                    $this->logger->info('Libraries restored from the backup');
+                    return 'restored';
+                }
+                $this->logger->warning('Could not restore the libraries from the backup, trying Composer');
+                return $this->canRunShellCommands() && $this->runComposerInstall() ? 'ran' : 'manual';
+            }
+            $zip->close();
+        }
+
+        if ($lockBefore === (is_file($lock) ? md5_file($lock) : null)) {
+            return 'not_needed';
+        }
+        return $this->canRunShellCommands() && $this->runComposerInstall() ? 'ran' : 'manual';
+    }
+
+    /**
+     * Unpack vendor/ next to the current one and change them over, so no half-written mix is left behind
+     */
+    private function swapVendor(\ZipArchive $zip, string $vendor): bool
+    {
+        if (is_link($vendor)) {
+            return false;
+        }
+
+        $work = $this->rootPath . '/vendor-restore-' . bin2hex(random_bytes(4));
+        if (!@mkdir($work, 0755)) {
+            return false;
+        }
+
+        try {
+            $entries = array_values(array_filter(self::zipEntries($zip), fn(string $name): bool => str_starts_with($name, 'vendor/')));
+            if (!$zip->extractTo($work, $entries) || !is_file($work . '/vendor/autoload.php')) {
+                return false;
+            }
+            if (is_dir($vendor) && !@rename($vendor, $work . '/old')) {
+                return false;
+            }
+            if (!@rename($work . '/vendor', $vendor)) {
+                @rename($work . '/old', $vendor);
+                return false;
+            }
+            return true;
+        } finally {
+            try {
+                $this->removeDirectory($work);
+            } catch (\Throwable $e) {
+                $this->logger->warning('Could not remove a temporary directory', ['path' => $work, 'error' => $e->getMessage()]);
+            }
+        }
+    }
+
+    /**
+     * @return string[]
+     */
+    private static function zipEntries(\ZipArchive $zip): array
+    {
+        $names = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $names[] = (string)$zip->getNameIndex($i);
+        }
+        return $names;
     }
 
     // ========================================================================
