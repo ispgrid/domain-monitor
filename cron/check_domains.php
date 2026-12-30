@@ -234,9 +234,10 @@ foreach ($domains as $domain) {
             // Determine the notification trigger type for this status change
             // 'registered' trigger fires when status changes TO 'active' FROM certain statuses.
             // Not from 'expired': that is a renewal (the 'renewed' trigger covers it)
+            // Not from a failed lookup of a domain that was registered all along
             if ($status === 'available' && in_array('available', $statusTriggers)) {
                 $statusNotificationType = 'domain_available';
-            } elseif ($status === 'active' && in_array($oldStatus, ['available', 'pending_delete', 'redemption_period', 'error']) && in_array('registered', $statusTriggers)) {
+            } elseif ($status === 'active' && in_array($whoisService->lastKnownStatus($domain), ['available', 'pending_delete', 'redemption_period']) && in_array('registered', $statusTriggers)) {
                 $statusNotificationType = 'domain_registered';
             } elseif ($status === 'expired' && $oldStatus !== 'error' && in_array('expired', $statusTriggers)) {
                 $statusNotificationType = 'domain_expired_status';

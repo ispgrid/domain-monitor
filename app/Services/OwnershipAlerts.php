@@ -60,7 +60,9 @@ class OwnershipAlerts
         }
 
         if (in_array('nameservers_changed', $triggers, true)) {
-            $old = self::normalizeNameservers($oldWhois['nameservers'] ?? []);
+            // Up to 1.11.0 a TLD without a WHOIS server (.gr) got the TLD's own nameservers from IANA
+            $fromIana = ($oldWhois['whois_server'] ?? '') === 'whois.iana.org';
+            $old = $fromIana ? [] : self::normalizeNameservers($oldWhois['nameservers'] ?? []);
             $new = self::normalizeNameservers($whois['nameservers'] ?? []);
             if ($old && $new && $old !== $new) {
                 $changes[] = ['trigger' => 'nameservers_changed', 'label' => 'Nameservers changed', 'from' => implode(', ', $old), 'to' => implode(', ', $new)];
@@ -201,7 +203,7 @@ class OwnershipAlerts
         $list = [];
         foreach ($nameservers as $ns) {
             $ns = rtrim(strtolower(trim((string)$ns)), '.');
-            if ($ns !== '') {
+            if (str_contains($ns, '.')) {
                 $list[] = $ns;
             }
         }

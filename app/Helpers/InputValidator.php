@@ -19,6 +19,13 @@ class InputValidator
     ];
 
     /**
+     * Second-level labels that only one ccTLD uses for registrations
+     */
+    private const CCTLD_OWN_SECOND_LEVEL_LABELS = [
+        'id' => ['ai', 'desa', 'kop', 'my', 'ponpes'],
+    ];
+
+    /**
      * Validate domain name format
      *
      * @param string $domain Domain name to validate
@@ -103,7 +110,10 @@ class InputValidator
         if ($partCount >= 3
             && $labelCount === $partCount - 1
             && strlen($parts[$partCount - 1]) === 2
-            && in_array($parts[$partCount - 2], self::CCTLD_SECOND_LEVEL_LABELS, true)
+            && in_array($parts[$partCount - 2], array_merge(
+                self::CCTLD_SECOND_LEVEL_LABELS,
+                self::CCTLD_OWN_SECOND_LEVEL_LABELS[$parts[$partCount - 1]] ?? []
+            ), true)
         ) {
             $matchedTld = '.' . $parts[$partCount - 2] . $matchedTld;
             $labelCount = $partCount - 2;

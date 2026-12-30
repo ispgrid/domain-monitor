@@ -171,7 +171,7 @@ class DebugController extends Controller
                 } elseif ($rdapData && isset($rdapData['status']) && is_array($rdapData['status'])) {
                     // Check if domain status indicates it's available
                     foreach ($rdapData['status'] as $status) {
-                        if (stripos($status, 'free') !== false || stripos($status, 'available') !== false) {
+                        if (\App\Services\WhoisService::isAvailableStatus((string)$status)) {
                             $rdapSucceeded = true;
                             $response .= "\n=== RDAP QUERY SUCCESS (Domain Available) ===\n\n";
                             $response .= "RDAP URL: {$fullRdapUrl}\n";

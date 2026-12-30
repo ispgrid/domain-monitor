@@ -102,7 +102,7 @@ class WhoisService
                     $isAvailable = false;
                     if (isset($rdapData['status']) && is_array($rdapData['status'])) {
                         foreach ($rdapData['status'] as $status) {
-                            if (stripos($status, 'AVAILABLE') !== false) {
+                            if (self::isAvailableStatus((string)$status)) {
                                 $isAvailable = true;
                                 break;
                             }
@@ -152,7 +152,16 @@ class WhoisService
 
             // Fallback to WHOIS if RDAP not available or failed
             if (!$whoisServer) {
-                $whoisServer = 'whois.iana.org';
+                // IANA only says which server to ask: the rest of its answer describes the TLD, not the domain
+                $ianaData = $this->queryWhois($domain, 'whois.iana.org');
+                if (!$ianaData) {
+                    self::$lastErrorType = 'no_data';
+                    return null;
+                }
+                $whoisServer = $this->extractReferralServer($ianaData);
+                if (!$whoisServer) {
+                    return $this->fillFromDns($this->emptyRecord($domain, 'DNS'));
+                }
             }
 
             // Get WHOIS data
@@ -228,6 +237,11 @@ class WhoisService
             
             // Override whois_server to reflect the actual server that provided the data
             $info['whois_server'] = $actualServer;
+
+            // The registry refused to answer (.ch) or in a way that can't be read
+            if (self::hasNoData($info)) {
+                $info = $this->fillFromDns($info);
+            }
             
             // Debug logging using proper Logger service
             $logger = new \App\Services\Logger();
@@ -252,6 +266,50 @@ class WhoisService
             ]);
             return null;
         }
+    }
+
+    /**
+     * A lookup result with nothing known about the domain yet
+     */
+    private function emptyRecord(string $domain, string $server): array
+    {
+        return [
+            'domain' => $domain,
+            'registrar' => 'Unknown',
+            'registrar_url' => null,
+            'expiration_date' => null,
+            'updated_date' => null,
+            'creation_date' => null,
+            'abuse_email' => null,
+            'nameservers' => [],
+            'status' => [],
+            'owner' => 'Unknown',
+            'whois_server' => $server,
+            'raw_data' => ['states' => [], 'nameServers' => []],
+        ];
+    }
+
+    private static function hasNoData(array $info): bool
+    {
+        return in_array($info['registrar'], [null, 'Unknown'], true)
+            && empty($info['status']) && empty($info['nameservers'])
+            && $info['expiration_date'] === null && $info['creation_date'] === null;
+    }
+
+    /**
+     * Take the nameservers from DNS when WHOIS gives nothing. A name with nameservers is registered;
+     * one without stays unknown, since not every registered name has them.
+     */
+    private function fillFromDns(array $info): array
+    {
+        foreach (@dns_get_record($info['domain'], DNS_NS) ?: [] as $record) {
+            if (!empty($record['target'])) {
+                $info['nameservers'][] = strtolower(rtrim($record['target'], '.'));
+            }
+        }
+        sort($info['nameservers']);
+        $info['raw_data']['nameServers'] = $info['nameservers'];
+        return $info;
     }
 
     /**
@@ -752,8 +810,8 @@ class WhoisService
             return null;
         }
 
-        // Send query
-        fputs($fp, $domain . "\r\n");
+        // Send query (.jp answers in Japanese unless "/e" follows the name)
+        fputs($fp, $domain . ($server === 'whois.jprs.jp' ? '/e' : '') . "\r\n");
 
         // Get response
         $response = '';
@@ -848,6 +906,52 @@ class WhoisService
     }
 
     /**
+     * Whether a line of a WHOIS answer says that nothing is registered under the name. Registries
+     * word it their own way ("No match!!", "%% No entries found", "has not been registered").
+     */
+    private static function saysNotRegistered(string $line): bool
+    {
+        return (bool)preg_match(
+            '/\b(?:no|not|nothing)\b[^.:;]{0,40}?\bfound\b'
+            . '|\bno match'
+            . '|\b(?:does|do) not exist\b'
+            . '|\bnot (?:been )?registered\b'
+            . '|\bis available for (?:registration|purchase)\b'
+            . '|\bno (?:entries|data|records?|objects?|such domain|information available)\b/i',
+            str_replace('_', ' ', $line)
+        );
+    }
+
+    /**
+     * Whether a line of a WHOIS answer says that too many queries were made ("Maximum query rate reached")
+     */
+    private static function saysQueryLimit(string $line): bool
+    {
+        return (bool)preg_match(
+            '/\b(?:limit|quota|rate|queries|requests|connections)\b[^.]{0,40}\b(?:exceeded|reached)\b'
+            . '|\bexceeded\b[^.]{0,40}\b(?:limit|quota|rate|queries|requests|connections)\b'
+            . '|\btoo many\b|\btry again later\b/i',
+            $line
+        );
+    }
+
+    /**
+     * Whether a short line of the answer fits. Long lines are the registry's terms of use.
+     *
+     * @param callable(string): bool $fits
+     */
+    private static function anyLine(string $answer, callable $fits): bool
+    {
+        foreach (explode("\n", $answer) as $line) {
+            $line = trim($line, " \t\r%#>*<");
+            if ($line !== '' && strlen($line) <= 100 && $fits($line)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Parse WHOIS data
      */
     private function parseWhoisData(string $domain, string $whoisData, string $whoisServer = 'Unknown'): ?array
@@ -865,6 +969,7 @@ class WhoisService
             return null;
         }
         
+        $whoisData = str_replace("\r", '', $whoisData);
         $lines = explode("\n", $whoisData);
         $data = [
             'domain' => $domain,
@@ -909,23 +1014,43 @@ class WhoisService
         $registrarFound = false;
         $registrarHandle = null;
         $currentSection = null;
+        $nameServerListStarted = false;
 
         foreach ($lines as $index => $line) {
             $line = trim($line);
+
+            // An empty line ends a list of nameservers: .gg and .je go on with their terms of use
+            if ($line === '' && $nameServerListStarted) {
+                $currentSection = null;
+                $nameServerListStarted = false;
+            }
 
             // Skip empty lines and comments
             if (empty($line) || $line[0] === '%' || $line[0] === '#') {
                 continue;
             }
 
+            // .jp format: "[Name Server]   ns1.example.jp", for co.jp and the like "p. [Name Server]   ns1.example.jp"
+            if (preg_match('/^(?:[a-z]\.\s+)?\[(\S[^\]]*)\]\s+(\S.*)$/i', $line, $matches)) {
+                $line = $matches[1] . ': ' . preg_replace('/\s*\([A-Z]{2,5}\)$/', '', $matches[2]);
+
+                // The day the registration ends can come with the state: "Connected (2027/03/31)"
+                if (preg_match('/^(?:State|Status): (\w+)\s*\((\d{4}\/\d{2}\/\d{2})\)$/i', $line, $matches)) {
+                    $line = 'Status: ' . $matches[1];
+                    $data['expiration_date'] = $this->parseDate($matches[2]);
+                }
+            }
+
             // Check for section headers (UK format - lines ending with colon, no value)
             if (preg_match('/^([^:]+):\s*$/', $line, $matches)) {
                 $currentSection = strtolower(trim($matches[1]));
+                $nameServerListStarted = false;
                 
                 // For UK domains: Registrar section - next line has the actual registrar
                 if ($currentSection === 'registrar' && !$registrarFound && isset($lines[$index + 1])) {
                     $nextLine = trim($lines[$index + 1]);
-                    if (!empty($nextLine)) {
+                    // Another field is not the name: .at can leave "registrar:" empty. "Name: ..." is (.eu)
+                    if (!empty($nextLine) && !preg_match('/^(?!name\s*:)[^:]+:(?:\s|$)/i', $nextLine)) {
                         // Extract registrar name (remove [Tag = XXX] part)
                         $registrarName = preg_replace('/\s*\[Tag\s*=\s*[^\]]+\]/i', '', $nextLine);
                         $registrarName = trim($registrarName);
@@ -942,11 +1067,12 @@ class WhoisService
                 continue;
             }
 
-            // For multi-line sections (UK format), check if we're in a specific section
-            if ($currentSection === 'name servers') {
+            // For multi-line sections (UK format, .be "Nameservers:"), check if we're in a specific section
+            if ($currentSection === 'name servers' || $currentSection === 'nameservers') {
                 // Extract nameserver (format: "ns1.example.com    192.168.1.1")
                 if (!preg_match('/^(This|--|\d+\.)/', $line)) {
                     $ns = preg_split('/\s+/', $line)[0]; // Get first part (nameserver)
+                    $nameServerListStarted = $nameServerListStarted || strpos($ns, '.') !== false;
                     if (!empty($ns) && strpos($ns, '.') !== false && !in_array(strtolower($ns), $data['nameservers'])) {
                         $data['nameservers'][] = strtolower($ns);
                     }
@@ -1071,6 +1197,26 @@ class WhoisService
         if ($data['registrar'] === null) {
             $data['registrar'] = $registrarHandle ?? 'Unknown';
         }
+        // .at and .gg add the registrar's address: "MarkMonitor Inc. ( https://nic.at/registrar/434 )"
+        $data['registrar'] = preg_replace('/\s*\(\s*https?:\/\/[^)]*\)$/i', '', $data['registrar']);
+
+        // An answer with nothing of a registration in it: the name is free, or too many queries were made
+        if (self::hasNoData($data)) {
+            if (self::anyLine($whoisData, self::saysNotRegistered(...))) {
+                $data['status'][] = 'AVAILABLE';
+                $data['registrar'] = 'Not Registered';
+                return $data;
+            }
+            if (self::anyLine($whoisData, self::saysQueryLimit(...))) {
+                self::$lastErrorType = 'rate_limit';
+                (new \App\Services\Logger())->warning('WHOIS query limit reached', [
+                    'domain' => $domain,
+                    'server' => $whoisServer,
+                    'response_preview' => substr($whoisData, 0, 200)
+                ]);
+                return null;
+            }
+        }
         
         $data['raw_data'] = [
             'states' => $data['status'],
@@ -1142,6 +1288,38 @@ class WhoisService
     }
 
     /**
+     * Whether a status says the domain is not registered. .be answers "NOT AVAILABLE" for registered names.
+     */
+    public static function isAvailableStatus(string $status): bool
+    {
+        if (preg_match('/\b(?:not|un)\s*available\b|\bnot\s+free\b/i', $status)) {
+            return false;
+        }
+
+        return stripos($status, 'AVAILABLE') !== false
+            || stripos($status, 'FREE') !== false
+            || stripos($status, 'NO MATCH') !== false
+            || stripos($status, 'NOT FOUND') !== false;
+    }
+
+    /**
+     * The domain's status as its last answered lookup left it. "error" (the last lookup failed) and
+     * "available" are read from the saved WHOIS data again, so a domain that was registered all along
+     * isn't announced as newly registered once its registry's answer is understood.
+     *
+     * @param array $domain Domain row as it was before this lookup
+     */
+    public function lastKnownStatus(array $domain): string
+    {
+        $status = (string)($domain['status'] ?? '');
+        $whois = json_decode($domain['whois_data'] ?? '', true);
+        if (!in_array($status, ['error', 'available'], true) || !is_array($whois) || !$whois) {
+            return $status;
+        }
+        return $this->getDomainStatus($whois['expiration_date'] ?? null, (array)($whois['status'] ?? []), $whois);
+    }
+
+    /**
      * Get domain status based on expiration and WHOIS status
      * 
      * @param string|null $expirationDate The domain expiration date
@@ -1152,10 +1330,7 @@ class WhoisService
     {
         // Check if domain is available (not registered)
         foreach ($statusArray as $status) {
-            if (stripos($status, 'AVAILABLE') !== false || 
-                stripos($status, 'FREE') !== false ||
-                stripos($status, 'NO MATCH') !== false ||
-                stripos($status, 'NOT FOUND') !== false) {
+            if (self::isAvailableStatus((string)$status)) {
                 return 'available';
             }
         }
@@ -1202,8 +1377,9 @@ class WhoisService
             }
         }
 
-        // Check for other positive status indicators (domain is registered)
-        $registeredIndicators = ['ok', 'registered', 'client', 'server'];
+        // Check for other positive status indicators (domain is registered).
+        // "connect" is what .de answers for a registered domain, "Connected" .co.jp
+        $registeredIndicators = ['ok', 'registered', 'client', 'server', 'connect'];
         foreach ($statusArray as $status) {
             foreach ($registeredIndicators as $indicator) {
                 if (stripos($status, $indicator) !== false) {
@@ -1258,6 +1434,12 @@ class WhoisService
         // Fallback: registrar "Not Registered" means domain is available (e.g. parseWhoisData set it but status was lost in merge)
         if (!empty($whoisData['registrar']) && $whoisData['registrar'] === 'Not Registered') {
             return 'available';
+        }
+        // Only a registered domain has a registration date, and for .hu that is all the answer holds.
+        // Today's date doesn't count: a value that is only a time of day is read as today.
+        $created = $whoisData['creation_date'] ?? null;
+        if (is_string($created) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $created) && $created > '1985-01-01' && $created < date('Y-m-d')) {
+            return 'active';
         }
         // Return error to avoid incorrectly marking registered domains as available
         return 'error';
